@@ -222,3 +222,16 @@ jobs:
       environment: staging
       image_tag: ${{ github.sha }}
     secrets: inherit
+
+  deploy-production:
+    name: Promote to production (requires approval)
+    needs: [deploy-staging]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      image_tag: ${{ github.sha }}
+    secrets: inherit
