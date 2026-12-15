@@ -128,6 +128,14 @@ ensure_images() {
   done
 }
 
+render_caddyfile() {
+  local env_name="$1" api_up="$2" web_up="$3"
+  if [[ -x ops/caddy/render-caddyfile.sh && -f Caddyfile.template ]]; then
+    ENVIRONMENT="$env_name" API_UPSTREAM="$api_up" WEB_UPSTREAM="$web_up" \
+      ./ops/caddy/render-caddyfile.sh Caddyfile || return 1
+  fi
+}
+
 # Start a rolling release (staging / single-slot).
 start_release() {
   local tag="$1"
@@ -135,6 +143,7 @@ start_release() {
   set_env_tag "$tag" || return 1
   prepare_dirs || return 1
   ensure_images "$tag" || return 1
+  render_caddyfile "${ENVIRONMENT:-staging}" "api:3000" "web:80" || return 1
   log "starting $tag"
   IMAGE_TAG="$tag" docker compose -f "$COMPOSE_FILE" up -d --no-build --remove-orphans || { log "docker compose up failed for $tag"; return 1; }
   docker compose -f "$COMPOSE_FILE" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
@@ -146,11 +155,18 @@ switch_caddy_upstream() {
   local slot="$1"
   set_env_var "API_UPSTREAM" "api-${slot}:3000"
   set_env_var "WEB_UPSTREAM" "web-${slot}:80"
+  render_caddyfile "${ENVIRONMENT:-production}" "api-${slot}:3000" "web-${slot}:80" || return 1
   log "switching Caddy upstream to slot '$slot' (api-${slot}:3000, web-${slot}:80)"
-  API_UPSTREAM="api-${slot}:3000" WEB_UPSTREAM="web-${slot}:80" \
-    docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps caddy || return 1
-  docker compose -f "$COMPOSE_FILE" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
-    || { log "Caddyfile validation failed for slot $slot"; return 1; }
+  if [[ -n "$(docker compose -f "$COMPOSE_FILE" ps -q caddy 2>/dev/null || true)" ]]; then
+    docker compose -f "$COMPOSE_FILE" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+      || { log "Caddyfile validation failed for slot $slot"; return 1; }
+    docker compose -f "$COMPOSE_FILE" exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+      || API_UPSTREAM="api-${slot}:3000" WEB_UPSTREAM="web-${slot}:80" \
+        docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps caddy || return 1
+  else
+    API_UPSTREAM="api-${slot}:3000" WEB_UPSTREAM="web-${slot}:80" \
+      docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps caddy || return 1
+  fi
 }
 
 drain_slot() {
