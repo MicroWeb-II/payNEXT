@@ -87,7 +87,12 @@ jobs:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
           missing=()
-          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_PASSWORD DB_NAME JWT_SECRET; do
+          if [ "${{ inputs.environment }}" = "production" ]; then
+            required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_NAME)
+          else
+            required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_PASSWORD DB_NAME JWT_SECRET)
+          fi
+          for name in "${required_vars[@]}"; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -100,7 +105,7 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "${#JWT_SECRET}" -lt 32 ]; then
+          if [ "${{ inputs.environment }}" != "production" ] && [ "${#JWT_SECRET}" -lt 32 ]; then
             echo "::error::JWT_SECRET must be at least 32 characters"; exit 1
           fi
           if [ "$ACTION" = "deploy" ] && ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
@@ -138,8 +143,8 @@ jobs:
             ServerAliveInterval 30
           CFG
 
-      - name: Write host environment file from secrets
-        if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy'
+      - name: Write host environment file from secrets (staging only)
+        if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy' && inputs.environment != 'production'
         env:
           WWW_DOMAIN: ${{ secrets.WWW_DOMAIN }}
           DB_HOST: ${{ secrets.DB_HOST }}
@@ -175,18 +180,60 @@ jobs:
             echo "BACKUP_RETENTION_DAYS=7"
           } > host.env
 
+      - name: Write non-secret production runtime config
+        if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy' && inputs.environment == 'production'
+        env:
+          WWW_DOMAIN: ${{ secrets.WWW_DOMAIN }}
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_SSL: ${{ secrets.DB_SSL }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          ALLOWED_ORIGINS: ${{ secrets.ALLOWED_ORIGINS }}
+          SECRET_MANAGER_PROVIDER: ${{ vars.SECRET_MANAGER_PROVIDER || 'aws' }}
+          SECRET_ID: ${{ vars.SECRET_ID || 'paynext/production/app' }}
+        run: |
+          umask 077
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          {
+            echo "IMAGE_REGISTRY=ghcr.io/${owner}"
+            echo "IMAGE_TAG=${IMAGE_TAG}"
+            echo "NODE_ENV=production"
+            echo "PORT=3000"
+            echo "LOG_LEVEL=info"
+            echo "DOMAIN=${DOMAIN}"
+            echo "WWW_DOMAIN=${WWW_DOMAIN}"
+            echo "ALLOWED_ORIGINS=${ALLOWED_ORIGINS}"
+            echo "DB_HOST=${DB_HOST:-db}"
+            echo "DB_PORT=5432"
+            echo "DB_USER=${DB_USER}"
+            echo "DB_NAME=${DB_NAME}"
+            echo "DB_SSL=${DB_SSL:-false}"
+            echo "COOKIE_SECURE=true"
+            echo "BACKUP_DIR=./backups"
+            echo "BACKUP_RETENTION_DAYS=7"
+            echo "SECRET_MANAGER_PROVIDER=${SECRET_MANAGER_PROVIDER}"
+            echo "SECRET_ID=${SECRET_ID}"
+          } > prod-config.env
+
       - name: Upload deploy bundle (no secrets, no source code)
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy'
         run: |
-          # Images are prebuilt; the host only needs the compose file, the
-          # templated Caddyfile and the ops scripts. .env travels separately.
+          # Images are prebuilt; the host only needs the compose files, the
+          # templated Caddyfile and the ops scripts. Production never stores .env on disk.
           tar -czf bundle.tgz docker-compose.yml docker-compose.blue-green.yml Caddyfile ops
-          ssh target "mkdir -p '$DEPLOY_PATH'"
+          ssh target "mkdir -p '$DEPLOY_PATH/.release'"
           scp -q bundle.tgz target:/tmp/paynext-bundle.tgz
-          scp -q host.env target:"$DEPLOY_PATH/.env.incoming"
-          ssh target "set -e; cd '$DEPLOY_PATH'; tar -xzf /tmp/paynext-bundle.tgz; rm -f /tmp/paynext-bundle.tgz; \
-            chmod 600 .env.incoming; mv .env.incoming .env; chmod +x ops/*/*.sh"
-          rm -f host.env bundle.tgz
+          ssh target "set -e; cd '$DEPLOY_PATH'; tar -xzf /tmp/paynext-bundle.tgz; rm -f /tmp/paynext-bundle.tgz; chmod +x ops/*/*.sh"
+          if [ "${{ inputs.environment }}" = "production" ]; then
+            scp -q prod-config.env target:"$DEPLOY_PATH/.release/config.env.incoming"
+            ssh target "set -e; cd '$DEPLOY_PATH'; rm -f .env; chmod 600 .release/config.env.incoming; mv .release/config.env.incoming .release/config.env"
+            rm -f prod-config.env
+          else
+            scp -q host.env target:"$DEPLOY_PATH/.env.incoming"
+            ssh target "set -e; cd '$DEPLOY_PATH'; chmod 600 .env.incoming; mv .env.incoming .env"
+            rm -f host.env
+          fi
+          rm -f bundle.tgz
 
       - name: Deploy ${{ inputs.image_tag }}
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy'

@@ -19,14 +19,33 @@ mkdir -p "$STATE_DIR"
 
 if [[ "$DEPLOY_STRATEGY" == "blue-green" ]]; then
   COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.blue-green.yml}"
+  CONFIG_FILE="$STATE_DIR/config.env"
 else
   COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
+  CONFIG_FILE=".env"
 fi
 
 log() { printf '[deploy] %s\n' "$*"; }
 die() { printf '[deploy] ERROR: %s\n' "$*" >&2; exit 1; }
 
-[[ -f .env ]] || die ".env is missing; it is written by the CI deploy job"
+if [[ "$DEPLOY_STRATEGY" == "blue-green" ]]; then
+  if [[ -f .env ]]; then
+    die ".env must not exist on disk in production; remove it and use the secret manager"
+  fi
+  if [[ -f "$CONFIG_FILE" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$CONFIG_FILE"
+    set +a
+  fi
+  if [[ "${1:-}" == "deploy" || "${1:-}" == "rollback" ]]; then
+    # Inject DB_PASSWORD, JWT_SECRET, METRICS_TOKEN, etc. into memory only.
+    # shellcheck disable=SC1091
+    source ops/deploy/fetch-secrets.sh
+  fi
+else
+  [[ -f .env ]] || die ".env is missing; it is written by the CI deploy job"
+fi
 
 current() { cat "$STATE_DIR/current" 2>/dev/null || true; }
 previous() { cat "$STATE_DIR/previous" 2>/dev/null || true; }
@@ -43,11 +62,13 @@ validate_tag() {
 
 set_env_var() {
   local key="$1" val="$2"
-  if grep -q "^${key}=" .env; then
-    sed -i "s|^${key}=.*|${key}=${val}|" .env
+  touch "$CONFIG_FILE"
+  if grep -q "^${key}=" "$CONFIG_FILE"; then
+    sed -i "s|^${key}=.*|${key}=${val}|" "$CONFIG_FILE"
   else
-    printf '%s=%s\n' "$key" "$val" >> .env
+    printf '%s=%s\n' "$key" "$val" >> "$CONFIG_FILE"
   fi
+  export "${key}=${val}"
 }
 
 set_env_tag() {
@@ -56,8 +77,8 @@ set_env_tag() {
 
 prepare_dirs() {
   local dir
-  dir="$(grep -E '^BACKUP_DIR=' .env | cut -d= -f2- || true)"
-  dir="${dir:-./backups}"
+  dir="$(grep -E '^BACKUP_DIR=' "$CONFIG_FILE" 2>/dev/null | cut -d= -f2- || true)"
+  dir="${dir:-${BACKUP_DIR:-./backups}}"
   mkdir -p "$dir/daily" "$dir/base" "$dir/wal"
   # The PostgreSQL server (uid 70 in the alpine image) writes archived WAL.
   chown 70:70 "$dir/wal" 2>/dev/null || true
@@ -86,7 +107,11 @@ wait_healthy_services() {
   done
 }
 
-registry() { grep -E '^IMAGE_REGISTRY=' .env | cut -d= -f2- || echo paynext; }
+registry() {
+  local reg
+  reg="$(grep -E '^IMAGE_REGISTRY=' "$CONFIG_FILE" 2>/dev/null | cut -d= -f2- || true)"
+  echo "${reg:-${IMAGE_REGISTRY:-paynext}}"
+}
 
 # Use images already on the host (e.g. the previous release during a
 # rollback) and pull only what is missing.
