@@ -193,9 +193,13 @@ jobs:
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | ssh target "docker login ghcr.io -u '${{ github.actor }}' --password-stdin >/dev/null"
           strategy="rolling"
-          [ "${{ inputs.environment }}" = "production" ] && strategy="blue-green"
+          defer_drain="false"
+          if [ "${{ inputs.environment }}" = "production" ]; then
+            strategy="blue-green"
+            defer_drain="true"
+          fi
           status=0
-          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh deploy '$IMAGE_TAG'" || status=$?
+          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' DEFER_DRAIN='$defer_drain' ./ops/deploy/deploy.sh deploy '$IMAGE_TAG'" || status=$?
           ssh target "docker logout ghcr.io >/dev/null" || true
           exit "$status"
 
@@ -227,11 +231,17 @@ jobs:
           curl -fsS "https://${DOMAIN}/api/v1/health" | grep -q '"database":"ok"' \
             || { echo "::error::API reports the database as unavailable"; exit 1; }
 
+      - name: Drain and remove previous slot
+        if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy' && inputs.environment == 'production' && steps.smoke.outcome == 'success'
+        run: ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY=blue-green ./ops/deploy/deploy.sh drain"
+
       - name: Automatic rollback after failed smoke tests
         if: failure() && steps.smoke.conclusion == 'failure' && env.ACTION == 'deploy'
         run: |
           echo "::error::Smoke tests failed for ${IMAGE_TAG}; rolling back to the previous release"
-          ssh target "cd '$DEPLOY_PATH' && ./ops/deploy/deploy.sh rollback"
+          strategy="rolling"
+          [ "${{ inputs.environment }}" = "production" ] && strategy="blue-green"
+          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh rollback"
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "https://${DOMAIN}/api/v1/health"
 
       - name: Summary

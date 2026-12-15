@@ -2,6 +2,7 @@
 # payNEXT host-side deploy, rollback and status.
 #
 #   ops/deploy/deploy.sh deploy <image-tag>   pull and start that release
+#   ops/deploy/deploy.sh drain                drain and remove previous blue-green slot
 #   ops/deploy/deploy.sh rollback [image-tag] return to the previous (or given) release
 #   ops/deploy/deploy.sh status               show current/previous release and health
 #
@@ -31,6 +32,7 @@ current() { cat "$STATE_DIR/current" 2>/dev/null || true; }
 previous() { cat "$STATE_DIR/previous" 2>/dev/null || true; }
 active_slot() { cat "$STATE_DIR/active_slot" 2>/dev/null || true; }
 previous_slot() { cat "$STATE_DIR/previous_slot" 2>/dev/null || true; }
+pending_drain_slot() { cat "$STATE_DIR/pending_drain_slot" 2>/dev/null || true; }
 
 validate_tag() {
   local tag="$1"
@@ -187,8 +189,14 @@ cmd_deploy_blue_green() {
 
   if start_blue_green_release "$tag" "$old_slot" "$new_slot"; then
     if [[ -n "$old_slot" && "$old_slot" != "$new_slot" ]]; then
-      drain_slot "$old_slot"
       echo "$old_slot" > "$STATE_DIR/previous_slot"
+      if [[ "${DEFER_DRAIN:-false}" == "true" ]]; then
+        echo "$old_slot" > "$STATE_DIR/pending_drain_slot"
+        log "deferring drain of '$old_slot' until post-deploy smoke tests pass"
+      else
+        drain_slot "$old_slot"
+        rm -f "$STATE_DIR/pending_drain_slot"
+      fi
     fi
     echo "$new_slot" > "$STATE_DIR/active_slot"
     if [[ "$tag" != "$old" ]]; then
@@ -196,7 +204,7 @@ cmd_deploy_blue_green() {
       echo "$tag" > "$STATE_DIR/current"
     fi
     echo "$(date -u +%FT%TZ) deploy-bg $tag slot=$new_slot (previous: ${old:-none} slot=${old_slot:-none})" >> "$STATE_DIR/history"
-    prune_images
+    [[ "${DEFER_DRAIN:-false}" == "true" ]] || prune_images
     log "deployed $tag on slot '$new_slot'"
     return 0
   fi
@@ -236,6 +244,16 @@ cmd_deploy() {
   die "deploy of $tag failed"
 }
 
+cmd_drain() {
+  local slot
+  slot="$(pending_drain_slot)"
+  if [[ -n "$slot" ]]; then
+    drain_slot "$slot"
+    rm -f "$STATE_DIR/pending_drain_slot"
+  fi
+  prune_images
+}
+
 cmd_rollback() {
   local target="${1:-$(previous)}" old
   old="$(current)"
@@ -252,6 +270,7 @@ cmd_rollback() {
     log "rolling back (blue-green) from ${old:-none} ($old_slot) to $target ($target_slot)"
     start_blue_green_release "$target" "$old_slot" "$target_slot" || die "rollback to $target failed"
     [[ -n "$old_slot" && "$old_slot" != "$target_slot" ]] && drain_slot "$old_slot"
+    rm -f "$STATE_DIR/pending_drain_slot"
     echo "$target_slot" > "$STATE_DIR/active_slot"
     [[ -n "$old_slot" ]] && echo "$old_slot" > "$STATE_DIR/previous_slot"
   else
@@ -274,7 +293,8 @@ cmd_status() {
 
 case "${1:-}" in
   deploy) cmd_deploy "${2:-}" ;;
+  drain) cmd_drain ;;
   rollback) cmd_rollback "${2:-}" ;;
   status) cmd_status ;;
-  *) echo "usage: $0 {deploy <tag>|rollback [tag]|status}" >&2; exit 2 ;;
+  *) echo "usage: $0 {deploy <tag>|drain|rollback [tag]|status}" >&2; exit 2 ;;
 esac
