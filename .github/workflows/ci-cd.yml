@@ -220,18 +220,18 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
-      image_tag: ${{ github.sha }}
+      image_tag: ${{ needs.images.outputs.tag }}
     secrets: inherit
 
   deploy-production:
     name: Promote to production (requires approval)
     needs: [deploy-staging]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.deploy-staging.outputs.image_tag != ''
     permissions:
       contents: read
       packages: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: production
-      image_tag: ${{ github.sha }}
+      image_tag: ${{ needs.deploy-staging.outputs.image_tag }}
     secrets: inherit
