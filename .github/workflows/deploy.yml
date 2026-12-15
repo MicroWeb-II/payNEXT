@@ -40,8 +40,22 @@ permissions:
   packages: read
 
 jobs:
+  approval:
+    name: Manual approval gate (production)
+    if: inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    # Requires "production" GitHub Environment protection rules with Required reviewers.
+    # The production deploy job below will not start until approval is granted.
+    environment:
+      name: production
+    steps:
+      - name: Promotion approved
+        run: echo "Production promotion approved for ${{ inputs.image_tag || 'rollback' }} (triggered by ${{ github.actor }})"
+
   deploy:
     name: ${{ inputs.action || 'deploy' }} ${{ inputs.environment }}
+    needs: [approval]
+    if: always() && (needs.approval.result == 'success' || needs.approval.result == 'skipped')
     runs-on: ubuntu-latest
     environment:
       name: ${{ inputs.environment }}
