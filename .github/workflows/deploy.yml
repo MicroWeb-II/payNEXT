@@ -180,7 +180,7 @@ jobs:
         run: |
           # Images are prebuilt; the host only needs the compose file, the
           # templated Caddyfile and the ops scripts. .env travels separately.
-          tar -czf bundle.tgz docker-compose.yml Caddyfile ops
+          tar -czf bundle.tgz docker-compose.yml docker-compose.blue-green.yml Caddyfile ops
           ssh target "mkdir -p '$DEPLOY_PATH'"
           scp -q bundle.tgz target:/tmp/paynext-bundle.tgz
           scp -q host.env target:"$DEPLOY_PATH/.env.incoming"
@@ -192,14 +192,19 @@ jobs:
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | ssh target "docker login ghcr.io -u '${{ github.actor }}' --password-stdin >/dev/null"
+          strategy="rolling"
+          [ "${{ inputs.environment }}" = "production" ] && strategy="blue-green"
           status=0
-          ssh target "cd '$DEPLOY_PATH' && ./ops/deploy/deploy.sh deploy '$IMAGE_TAG'" || status=$?
+          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh deploy '$IMAGE_TAG'" || status=$?
           ssh target "docker logout ghcr.io >/dev/null" || true
           exit "$status"
 
       - name: Roll back to the previous release
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'rollback'
-        run: ssh target "cd '$DEPLOY_PATH' && ./ops/deploy/deploy.sh rollback ${IMAGE_TAG:+'$IMAGE_TAG'}"
+        run: |
+          strategy="rolling"
+          [ "${{ inputs.environment }}" = "production" ] && strategy="blue-green"
+          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh rollback ${IMAGE_TAG:+'$IMAGE_TAG'}"
 
       - name: Smoke tests
         id: smoke

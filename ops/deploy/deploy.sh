@@ -5,16 +5,22 @@
 #   ops/deploy/deploy.sh rollback [image-tag] return to the previous (or given) release
 #   ops/deploy/deploy.sh status               show current/previous release and health
 #
-# Run from the deployment directory (default /opt/paynext) that contains
-# docker-compose.yml, Caddyfile, ops/ and the secret-bearing .env written by CI.
+# DEPLOY_STRATEGY=rolling (default, used for staging) | blue-green (production).
 # Releases are immutable image tags (Git SHAs); "latest" is refused.
-# If the new release does not become healthy it is rolled back automatically.
 set -euo pipefail
 
 cd "${PAYNEXT_HOME:-$(dirname "$0")/../..}"
 STATE_DIR=.release
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-180}"
+DRAIN_SECONDS="${DRAIN_SECONDS:-10}"
+DEPLOY_STRATEGY="${DEPLOY_STRATEGY:-rolling}"
 mkdir -p "$STATE_DIR"
+
+if [[ "$DEPLOY_STRATEGY" == "blue-green" ]]; then
+  COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.blue-green.yml}"
+else
+  COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
+fi
 
 log() { printf '[deploy] %s\n' "$*"; }
 die() { printf '[deploy] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -23,6 +29,8 @@ die() { printf '[deploy] ERROR: %s\n' "$*" >&2; exit 1; }
 
 current() { cat "$STATE_DIR/current" 2>/dev/null || true; }
 previous() { cat "$STATE_DIR/previous" 2>/dev/null || true; }
+active_slot() { cat "$STATE_DIR/active_slot" 2>/dev/null || true; }
+previous_slot() { cat "$STATE_DIR/previous_slot" 2>/dev/null || true; }
 
 validate_tag() {
   local tag="$1"
@@ -31,13 +39,17 @@ validate_tag() {
   [[ "$tag" =~ ^[A-Za-z0-9_.-]{1,128}$ ]] || die "invalid image tag: $tag"
 }
 
-set_env_tag() {
-  local tag="$1"
-  if grep -q '^IMAGE_TAG=' .env; then
-    sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=${tag}/" .env
+set_env_var() {
+  local key="$1" val="$2"
+  if grep -q "^${key}=" .env; then
+    sed -i "s|^${key}=.*|${key}=${val}|" .env
   else
-    printf 'IMAGE_TAG=%s\n' "$tag" >> .env
+    printf '%s=%s\n' "$key" "$val" >> .env
   fi
+}
+
+set_env_tag() {
+  set_env_var "IMAGE_TAG" "$1"
 }
 
 prepare_dirs() {
@@ -49,12 +61,14 @@ prepare_dirs() {
   chown 70:70 "$dir/wal" 2>/dev/null || true
 }
 
-# Wait until every app container runs the expected image and reports healthy.
-wait_healthy() {
-  local tag="$1" deadline=$((SECONDS + HEALTH_TIMEOUT)) service id image state
-  for service in api web; do
+# Wait until every listed service runs the expected image and reports healthy.
+wait_healthy_services() {
+  local tag="$1"
+  shift
+  local deadline=$((SECONDS + HEALTH_TIMEOUT)) service id image state
+  for service in "$@"; do
     while :; do
-      id="$(docker compose ps -q "$service" 2>/dev/null || true)"
+      id="$(docker compose -f "$COMPOSE_FILE" ps -q "$service" 2>/dev/null || true)"
       image="$(docker inspect -f '{{.Config.Image}}' "$id" 2>/dev/null || echo none)"
       state="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || echo missing)"
       if [[ "$image" == *":$tag" && "$state" == "healthy" ]]; then
@@ -87,8 +101,7 @@ ensure_images() {
   done
 }
 
-# Start a release. Every step checks its own status because callers use this
-# in an `if`, where `set -e` does not apply.
+# Start a rolling release (staging / single-slot).
 start_release() {
   local tag="$1"
   validate_tag "$tag"
@@ -96,10 +109,60 @@ start_release() {
   prepare_dirs || return 1
   ensure_images "$tag" || return 1
   log "starting $tag"
-  IMAGE_TAG="$tag" docker compose up -d --no-build --remove-orphans || { log "docker compose up failed for $tag"; return 1; }
-  docker compose exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+  IMAGE_TAG="$tag" docker compose -f "$COMPOSE_FILE" up -d --no-build --remove-orphans || { log "docker compose up failed for $tag"; return 1; }
+  docker compose -f "$COMPOSE_FILE" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
     || { log "Caddyfile is invalid"; return 1; }
-  wait_healthy "$tag"
+  wait_healthy_services "$tag" api web
+}
+
+switch_caddy_upstream() {
+  local slot="$1"
+  set_env_var "API_UPSTREAM" "api-${slot}:3000"
+  set_env_var "WEB_UPSTREAM" "web-${slot}:80"
+  log "switching Caddy upstream to slot '$slot' (api-${slot}:3000, web-${slot}:80)"
+  API_UPSTREAM="api-${slot}:3000" WEB_UPSTREAM="web-${slot}:80" \
+    docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps caddy || return 1
+  docker compose -f "$COMPOSE_FILE" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+    || { log "Caddyfile validation failed for slot $slot"; return 1; }
+}
+
+drain_slot() {
+  local slot="$1"
+  [[ -n "$slot" ]] || return 0
+  log "draining old slot '$slot' for ${DRAIN_SECONDS}s"
+  sleep "$DRAIN_SECONDS"
+  log "removing old slot '$slot'"
+  docker compose -f "$COMPOSE_FILE" --profile "$slot" stop "api-${slot}" "web-${slot}" >/dev/null 2>&1 || true
+  docker compose -f "$COMPOSE_FILE" --profile "$slot" rm -f "api-${slot}" "web-${slot}" >/dev/null 2>&1 || true
+}
+
+start_blue_green_release() {
+  local tag="$1" old_slot="$2" new_slot="$3"
+  local slot_var
+  validate_tag "$tag"
+  prepare_dirs || return 1
+  ensure_images "$tag" || return 1
+
+  slot_var="$(echo "$new_slot" | tr '[:lower:]' '[:upper:]')_IMAGE_TAG"
+  set_env_var "$slot_var" "$tag"
+  set_env_tag "$tag"
+
+  # Ensure shared infrastructure (db, backup, caddy) is up without touching old slot.
+  docker compose -f "$COMPOSE_FILE" up -d --no-build db backup caddy || return 1
+
+  log "starting slot '$new_slot' with $tag alongside '${old_slot:-none}'"
+  docker compose -f "$COMPOSE_FILE" --profile "$new_slot" up -d --no-build --no-deps \
+    "api-${new_slot}" "web-${new_slot}" || return 1
+
+  if ! wait_healthy_services "$tag" "api-${new_slot}" "web-${new_slot}"; then
+    log "new slot '$new_slot' failed health check; cleaning up failed containers"
+    docker compose -f "$COMPOSE_FILE" logs --tail=80 "api-${new_slot}" || true
+    docker compose -f "$COMPOSE_FILE" --profile "$new_slot" stop "api-${new_slot}" "web-${new_slot}" >/dev/null 2>&1 || true
+    docker compose -f "$COMPOSE_FILE" --profile "$new_slot" rm -f "api-${new_slot}" "web-${new_slot}" >/dev/null 2>&1 || true
+    return 1
+  fi
+
+  switch_caddy_upstream "$new_slot" || return 1
 }
 
 prune_images() {
@@ -112,7 +175,41 @@ prune_images() {
     | xargs -r docker image rm >/dev/null 2>&1 || true
 }
 
+cmd_deploy_blue_green() {
+  local tag="$1" old old_slot new_slot
+  old="$(current)"
+  old_slot="$(active_slot)"
+  if [[ "$old_slot" == "blue" ]]; then
+    new_slot="green"
+  else
+    new_slot="blue"
+  fi
+
+  if start_blue_green_release "$tag" "$old_slot" "$new_slot"; then
+    if [[ -n "$old_slot" && "$old_slot" != "$new_slot" ]]; then
+      drain_slot "$old_slot"
+      echo "$old_slot" > "$STATE_DIR/previous_slot"
+    fi
+    echo "$new_slot" > "$STATE_DIR/active_slot"
+    if [[ "$tag" != "$old" ]]; then
+      [[ -n "$old" ]] && echo "$old" > "$STATE_DIR/previous"
+      echo "$tag" > "$STATE_DIR/current"
+    fi
+    echo "$(date -u +%FT%TZ) deploy-bg $tag slot=$new_slot (previous: ${old:-none} slot=${old_slot:-none})" >> "$STATE_DIR/history"
+    prune_images
+    log "deployed $tag on slot '$new_slot'"
+    return 0
+  fi
+
+  die "blue-green deploy of $tag failed; previous slot '${old_slot:-none}' remains active"
+}
+
 cmd_deploy() {
+  if [[ "$DEPLOY_STRATEGY" == "blue-green" ]]; then
+    cmd_deploy_blue_green "$1"
+    return
+  fi
+
   local tag="$1" old
   old="$(current)"
   if [[ "$tag" == "$old" ]]; then
@@ -129,7 +226,7 @@ cmd_deploy() {
     return 0
   fi
   log "release $tag is unhealthy"
-  docker compose logs --tail=80 api || true
+  docker compose -f "$COMPOSE_FILE" logs --tail=80 api || true
   if [[ -n "$old" && "$old" != "$tag" ]]; then
     log "automatic rollback to $old"
     start_release "$old" || die "rollback to $old also failed; manual intervention required"
@@ -143,8 +240,25 @@ cmd_rollback() {
   local target="${1:-$(previous)}" old
   old="$(current)"
   [[ -n "$target" ]] || die "no previous release recorded; pass an image tag explicitly"
-  log "rolling back from ${old:-none} to $target"
-  start_release "$target" || die "rollback to $target failed"
+
+  if [[ "$DEPLOY_STRATEGY" == "blue-green" ]]; then
+    local old_slot target_slot
+    old_slot="$(active_slot)"
+    if [[ "$old_slot" == "blue" ]]; then
+      target_slot="green"
+    else
+      target_slot="blue"
+    fi
+    log "rolling back (blue-green) from ${old:-none} ($old_slot) to $target ($target_slot)"
+    start_blue_green_release "$target" "$old_slot" "$target_slot" || die "rollback to $target failed"
+    [[ -n "$old_slot" && "$old_slot" != "$target_slot" ]] && drain_slot "$old_slot"
+    echo "$target_slot" > "$STATE_DIR/active_slot"
+    [[ -n "$old_slot" ]] && echo "$old_slot" > "$STATE_DIR/previous_slot"
+  else
+    log "rolling back from ${old:-none} to $target"
+    start_release "$target" || die "rollback to $target failed"
+  fi
+
   echo "$target" > "$STATE_DIR/current"
   [[ -n "$old" && "$old" != "$target" ]] && echo "$old" > "$STATE_DIR/previous"
   echo "$(date -u +%FT%TZ) rollback ${old:-none} -> $target" >> "$STATE_DIR/history"
@@ -152,9 +266,10 @@ cmd_rollback() {
 }
 
 cmd_status() {
-  echo "current:  $(current)"
-  echo "previous: $(previous)"
-  docker compose ps
+  echo "strategy: ${DEPLOY_STRATEGY}"
+  echo "current:  $(current) (slot: $(active_slot))"
+  echo "previous: $(previous) (slot: $(previous_slot))"
+  docker compose -f "$COMPOSE_FILE" ps
 }
 
 case "${1:-}" in

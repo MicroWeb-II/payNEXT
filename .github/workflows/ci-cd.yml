@@ -37,6 +37,7 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
+          docker compose -f docker-compose.blue-green.yml --profile blue --profile green config --quiet
           rm .env
 
       - name: Shell scripts pass ShellCheck
