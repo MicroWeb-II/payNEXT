@@ -220,7 +220,7 @@ jobs:
         run: |
           # Images are prebuilt; the host only needs the compose files, the
           # templated Caddyfile and the ops scripts. Production never stores .env on disk.
-          tar -czf bundle.tgz docker-compose.yml docker-compose.blue-green.yml Caddyfile ops
+          tar -czf bundle.tgz docker-compose.yml docker-compose.blue-green.yml Caddyfile Caddyfile.template ops
           ssh target "mkdir -p '$DEPLOY_PATH/.release'"
           scp -q bundle.tgz target:/tmp/paynext-bundle.tgz
           ssh target "set -e; cd '$DEPLOY_PATH'; tar -xzf /tmp/paynext-bundle.tgz; rm -f /tmp/paynext-bundle.tgz; chmod +x ops/*/*.sh"

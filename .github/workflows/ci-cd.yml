@@ -28,10 +28,22 @@ jobs:
 
       - name: Required files
         run: |
-          for f in docker-compose.yml Caddyfile .env.example client/Dockerfile client/nginx.conf \
-                   server/Dockerfile server/migrations/001_init.js ops/deploy/deploy.sh; do
+          for f in docker-compose.yml docker-compose.blue-green.yml Caddyfile Caddyfile.template .env.example \
+                   client/Dockerfile client/nginx.conf server/Dockerfile server/migrations/001_init.js \
+                   ops/deploy/deploy.sh ops/deploy/fetch-secrets.sh ops/caddy/render-caddyfile.sh; do
             test -f "$f" || { echo "::error file=$f::missing"; exit 1; }
           done
+
+      - name: Caddyfile template renders for staging and production
+        run: |
+          ENVIRONMENT=staging DOMAIN=staging.example.com ./ops/caddy/render-caddyfile.sh /tmp/Caddyfile.staging
+          grep -q 'staging.example.com' /tmp/Caddyfile.staging
+          grep -q 'reverse_proxy api:3000' /tmp/Caddyfile.staging
+          ENVIRONMENT=production DOMAIN=paynext.example.com API_UPSTREAM=api-green:3000 WEB_UPSTREAM=web-green:80 ./ops/caddy/render-caddyfile.sh /tmp/Caddyfile.prod
+          grep -q 'paynext.example.com' /tmp/Caddyfile.prod
+          grep -q 'reverse_proxy api-green:3000' /tmp/Caddyfile.prod
+          grep -q 'reverse_proxy web-green:80' /tmp/Caddyfile.prod
+          rm -f /tmp/Caddyfile.staging /tmp/Caddyfile.prod
 
       - name: Docker Compose file is valid
         run: |
