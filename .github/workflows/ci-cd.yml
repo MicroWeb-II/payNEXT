@@ -230,21 +230,55 @@ jobs:
     permissions:
       contents: read
       packages: read
+      checks: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
       image_tag: ${{ needs.images.outputs.tag }}
     secrets: inherit
 
+  pre-deploy-gate:
+    name: Pre-deploy production gate
+    runs-on: ubuntu-latest
+    needs: [validate, test, e2e, audit, images, deploy-staging]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    outputs:
+      image_tag: ${{ needs.deploy-staging.outputs.image_tag }}
+    steps:
+      - name: Verify all tests, security scans, and staging checks passed
+        run: |
+          failed=0
+          for check in \
+            "validate:${{ needs.validate.result }}" \
+            "test:${{ needs.test.result }}" \
+            "e2e:${{ needs.e2e.result }}" \
+            "audit:${{ needs.audit.result }}" \
+            "images-trivy:${{ needs.images.result }}" \
+            "deploy-staging:${{ needs.deploy-staging.result }}"; do
+            name="${check%%:*}"
+            result="${check#*:}"
+            echo "Gate check ${name}: ${result}"
+            if [ "$result" != "success" ]; then
+              echo "::error::Pre-deploy gate blocked: '${name}' status is '${result}' (must be 'success')"
+              failed=1
+            fi
+          done
+          if [ -z "${{ needs.deploy-staging.outputs.image_tag }}" ]; then
+            echo "::error::Pre-deploy gate blocked: staging did not emit a verified image_tag"
+            failed=1
+          fi
+          exit "$failed"
+
   deploy-production:
     name: Promote to production (requires approval)
-    needs: [deploy-staging]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.deploy-staging.outputs.image_tag != ''
+    needs: [pre-deploy-gate]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.pre-deploy-gate.outputs.image_tag != ''
     permissions:
       contents: read
       packages: read
+      checks: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: production
-      image_tag: ${{ needs.deploy-staging.outputs.image_tag }}
+      image_tag: ${{ needs.pre-deploy-gate.outputs.image_tag }}
     secrets: inherit

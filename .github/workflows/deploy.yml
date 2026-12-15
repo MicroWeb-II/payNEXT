@@ -42,11 +42,53 @@ on:
 permissions:
   contents: read
   packages: read
+  checks: read
 
 jobs:
+  pre-deploy-gate:
+    name: Pre-deploy gate (manual production promotion)
+    if: github.event_name == 'workflow_dispatch' && inputs.environment == 'production' && (inputs.action || 'deploy') == 'deploy'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify commit passed CI tests, security scan, and staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          if ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::image_tag must be a full 40-character Git SHA (got '$IMAGE_TAG')"
+            exit 1
+          fi
+          gh api "repos/${{ github.repository }}/commits/${IMAGE_TAG}/check-runs" --paginate \
+            | python3 - <<'PY'
+          import json, sys
+          data = json.load(sys.stdin)
+          runs = data.get("check_runs", [])
+          required = [
+              "Unit and integration tests",
+              "Browser smoke test",
+              "Dependency audit",
+              "Build and scan api image",
+              "Build and scan web image",
+              "Deploy to staging",
+          ]
+          by_name = {r["name"]: r for r in runs}
+          missing_or_failed = []
+          for req in required:
+              r = by_name.get(req)
+              if not r or r.get("status") != "completed" or r.get("conclusion") != "success":
+                  state = f"{r.get('status')}/{r.get('conclusion')}" if r else "missing"
+                  missing_or_failed.append(f"{req} ({state})")
+          if missing_or_failed:
+              print("::error::Pre-deploy gate blocked: " + ", ".join(missing_or_failed))
+              sys.exit(1)
+          print("All required CI, security, and staging checks passed for this SHA.")
+          PY
+
   approval:
     name: Manual approval gate (production)
-    if: inputs.environment == 'production'
+    needs: [pre-deploy-gate]
+    if: always() && inputs.environment == 'production' && (needs.pre-deploy-gate.result == 'success' || needs.pre-deploy-gate.result == 'skipped')
     runs-on: ubuntu-latest
     # Requires "production" GitHub Environment protection rules with Required reviewers.
     # The production deploy job below will not start until approval is granted.
