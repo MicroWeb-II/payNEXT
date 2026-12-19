@@ -44,12 +44,10 @@ export function SecurityPage() {
       <section className="bg-canvas py-space-16 lg:py-space-20">
         <div className="mx-auto max-w-7xl px-space-4 sm:px-space-6 lg:px-space-8">
           <div className="max-w-3xl">
-            <h1 className="text-display font-bold text-ink">
-              Security built into every transfer.
-            </h1>
+            <h1 className="text-display font-bold text-ink">Security built into every transfer.</h1>
             <p className="mt-space-4 text-body-lg text-ink-secondary">
-              payNEXT protects customer funds and account credentials with licensed settlement rails,
-              256-bit encryption, and continuous fraud monitoring.
+              payNEXT protects customer funds and account credentials with licensed settlement
+              rails, 256-bit encryption, and continuous fraud monitoring.
             </p>
             <div className="mt-space-8 flex flex-wrap gap-space-3">
               <ButtonLink to="/signup" variant="primary" size="lg">

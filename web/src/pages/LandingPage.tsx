@@ -94,9 +94,7 @@ export function LandingPage() {
         />
         <div className="relative mx-auto grid max-w-7xl gap-space-12 px-space-4 sm:px-space-6 lg:grid-cols-12 lg:items-center lg:gap-space-8 lg:px-space-8">
           <div className="lg:col-span-6">
-            <h1 className="text-display font-bold text-ink">
-              The next-generation digital wallet.
-            </h1>
+            <h1 className="text-display font-bold text-ink">The next-generation digital wallet.</h1>
 
             <p className="mt-space-5 max-w-xl text-body-lg text-ink-secondary">
               payNEXT is a digital wallet platform for sending, receiving, holding, and spending
