@@ -2,6 +2,8 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { ScrollToHash } from './components/ScrollToHash';
 import { LandingPage } from './pages/LandingPage';
+import { LoginPage } from './pages/LoginPage';
+import { SignUpPage } from './pages/SignUpPage';
 
 function PlaceholderPage({ title }: { title: string }) {
   return (
@@ -22,8 +24,8 @@ export function App() {
       <ScrollToHash />
       <Routes>
         <Route path="/" element={<LandingPage />} />
-        <Route path="/signup" element={<PlaceholderPage title="Open a wallet" />} />
-        <Route path="/login" element={<PlaceholderPage title="Log in" />} />
+        <Route path="/signup" element={<SignUpPage />} />
+        <Route path="/login" element={<LoginPage />} />
         <Route path="/dashboard" element={<PlaceholderPage title="Dashboard" />} />
         <Route path="/terms" element={<PlaceholderPage title="Terms of Service" />} />
         <Route path="/privacy" element={<PlaceholderPage title="Privacy Policy" />} />
