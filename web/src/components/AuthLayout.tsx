@@ -35,7 +35,10 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           </Link>
         </header>
 
-        <main id="main-content" className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-space-10">
+        <main
+          id="main-content"
+          className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-space-10"
+        >
           {children}
         </main>
 
@@ -100,10 +103,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
                           : 'bg-brand-tint text-brand-primary'
                       }`}
                     >
-                      <Icon
-                        name={item.positive ? 'arrow-down-left' : 'arrow-up-right'}
-                        size={16}
-                      />
+                      <Icon name={item.positive ? 'arrow-down-left' : 'arrow-up-right'} size={16} />
                     </span>
                     <div>
                       <p className="text-body-sm font-medium text-ink">{item.name}</p>

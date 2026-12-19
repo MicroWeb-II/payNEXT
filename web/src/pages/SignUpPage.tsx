@@ -49,7 +49,9 @@ export function SignUpPage() {
       return;
     }
     if (password.length < 8) {
-      setDetailsError('Use at least 8 characters for your password so your wallet stays protected.');
+      setDetailsError(
+        'Use at least 8 characters for your password so your wallet stays protected.',
+      );
       return;
     }
     setDetailsError('');
