@@ -7,6 +7,7 @@ import { Layout } from '../components/Layout';
 import { Pill } from '../components/Pill';
 import { PricingSection } from '../components/PricingSection';
 import { Reveal } from '../components/Reveal';
+import { useDocumentMeta } from '../lib/useDocumentMeta';
 
 const TRUST_ITEMS: { icon: IconName; label: string }[] = [
   { icon: 'building', label: 'Licensed payment rails' },
@@ -68,6 +69,12 @@ const TESTIMONIALS = [
 const INSIGHT_BARS = [42, 68, 54, 92, 61, 75, 48] as const;
 
 export function LandingPage() {
+  useDocumentMeta({
+    title: 'payNEXT — Move money without the friction',
+    description:
+      'Send money free, accept QR payments for 0.5%, and keep BDT and USD balances in one calm, transparent digital wallet.',
+  });
+
   return (
     <Layout>
       {/* 2. Hero */}
