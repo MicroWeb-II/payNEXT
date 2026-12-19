@@ -18,9 +18,11 @@ database and its own secrets. Nothing is shared with production.
    and rolls back automatically if they fail.
 5. The **ZAP baseline** workflow then scans staging and fails on High alerts.
 
-Production is never deployed automatically. Promote a SHA that passed on
-staging with **Actions → Deploy → Run workflow** (`environment: production`,
-`action: deploy`, `image_tag: <sha>`).
+Production is never deployed automatically. After staging succeeds on `main`,
+the `Promote to production (requires approval)` job pauses at the `production`
+GitHub Environment protection gate until a required reviewer approves it. You
+can also promote a specific SHA manually via **Actions → Deploy → Run workflow**
+(`environment: production`, `action: deploy`, `image_tag: <sha>`).
 
 ## One-time setup
 
