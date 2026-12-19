@@ -5,14 +5,12 @@ export function ScrollToHash() {
   const { pathname, hash } = useLocation();
 
   useEffect(() => {
-    const prefersReduced =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const behavior: ScrollBehavior = prefersReduced ? 'auto' : 'smooth';
-
     if (hash) {
+      const prefersReduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const behavior: ScrollBehavior = prefersReduced ? 'auto' : 'smooth';
       const id = hash.slice(1);
-      // Defer slightly so target route sections finish mounting before scrolling.
       const timer = window.setTimeout(() => {
         const target = document.getElementById(id);
         if (target) {
