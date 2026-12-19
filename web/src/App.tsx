@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { ScrollToHash } from './components/ScrollToHash';
+import { LandingPage } from './pages/LandingPage';
 
 function PlaceholderPage({ title }: { title: string }) {
   return (
@@ -20,7 +21,7 @@ export function App() {
     <BrowserRouter>
       <ScrollToHash />
       <Routes>
-        <Route path="/" element={<PlaceholderPage title="payNEXT Landing" />} />
+        <Route path="/" element={<LandingPage />} />
         <Route path="/signup" element={<PlaceholderPage title="Open a wallet" />} />
         <Route path="/login" element={<PlaceholderPage title="Log in" />} />
         <Route path="/dashboard" element={<PlaceholderPage title="Dashboard" />} />
