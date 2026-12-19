@@ -197,6 +197,10 @@ jobs:
         with:
           context: ${{ matrix.context }}
           load: true
+          pull: true
+          build-args: |
+            APK_UPGRADE=true
+            APK_UPGRADE_CACHE_BUSTER=${{ github.run_id }}-${{ github.run_attempt }}
           tags: ${{ steps.meta.outputs.ref }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
