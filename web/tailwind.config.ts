@@ -68,8 +68,14 @@ const config: Config = {
       },
       fontSize: {
         display: ['clamp(2.5rem, 5vw, 4rem)', { lineHeight: '1.08', letterSpacing: '-0.03em' }],
-        'h1-auth': ['clamp(1.75rem, 3vw, 2.25rem)', { lineHeight: '1.15', letterSpacing: '-0.025em' }],
-        'h2-section': ['clamp(2rem, 3.5vw, 2.75rem)', { lineHeight: '1.12', letterSpacing: '-0.025em' }],
+        'h1-auth': [
+          'clamp(1.75rem, 3vw, 2.25rem)',
+          { lineHeight: '1.15', letterSpacing: '-0.025em' },
+        ],
+        'h2-section': [
+          'clamp(2rem, 3.5vw, 2.75rem)',
+          { lineHeight: '1.12', letterSpacing: '-0.025em' },
+        ],
         'h3-card': ['1.25rem', { lineHeight: '1.3', letterSpacing: '-0.015em' }],
         'body-lg': ['1.125rem', { lineHeight: '1.6' }],
         'body-sm': ['0.875rem', { lineHeight: '1.5' }],
@@ -77,7 +83,8 @@ const config: Config = {
       },
       boxShadow: {
         card: '0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -8px rgba(15, 23, 42, 0.06)',
-        'card-hover': '0 4px 12px rgba(15, 23, 42, 0.06), 0 16px 40px -12px rgba(59, 91, 219, 0.14)',
+        'card-hover':
+          '0 4px 12px rgba(15, 23, 42, 0.06), 0 16px 40px -12px rgba(59, 91, 219, 0.14)',
         float: '0 20px 50px -20px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(74, 108, 247, 0.08)',
       },
       transitionDuration: {

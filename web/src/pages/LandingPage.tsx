@@ -146,8 +146,12 @@ export function LandingPage() {
                     <Icon name="arrow-down-left" size={18} />
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-body-sm font-semibold text-ink">Received from Arif</p>
-                    <p className="text-caption tabular-nums text-success-text">+৳2,400.00 &middot; Now</p>
+                    <p className="truncate text-body-sm font-semibold text-ink">
+                      Received from Arif
+                    </p>
+                    <p className="text-caption tabular-nums text-success-text">
+                      +৳2,400.00 &middot; Now
+                    </p>
                   </div>
                 </Card>
 
@@ -187,7 +191,10 @@ export function LandingPage() {
               Trusted by local teams
             </span>
             {MERCHANTS.map((name) => (
-              <span key={name} className="text-body-sm font-semibold tracking-tight text-ink-secondary">
+              <span
+                key={name}
+                className="text-body-sm font-semibold tracking-tight text-ink-secondary"
+              >
                 {name}
               </span>
             ))}
@@ -213,7 +220,10 @@ export function LandingPage() {
 
           <Reveal className="mt-space-10 grid gap-space-5 md:grid-cols-2 lg:grid-cols-6">
             {/* Large card: Instant transfers */}
-            <Card interactive className="flex flex-col justify-between p-space-6 lg:col-span-4 lg:p-space-8">
+            <Card
+              interactive
+              className="flex flex-col justify-between p-space-6 lg:col-span-4 lg:p-space-8"
+            >
               <div>
                 <span className="inline-flex h-11 w-11 items-center justify-center rounded-button bg-brand-tint text-brand-primary">
                   <Icon name="zap" size={22} />
@@ -364,7 +374,10 @@ export function LandingPage() {
 
           <Reveal className="mt-space-10 grid gap-space-6 lg:grid-cols-3">
             {TESTIMONIALS.map((item) => (
-              <Card key={item.name} className={`flex flex-col justify-between p-space-6 ${item.offset}`}>
+              <Card
+                key={item.name}
+                className={`flex flex-col justify-between p-space-6 ${item.offset}`}
+              >
                 <blockquote className="text-body-sm leading-relaxed text-ink">
                   &ldquo;{item.quote}&rdquo;
                 </blockquote>
@@ -396,8 +409,7 @@ export function LandingPage() {
             Ready to move money with zero guesswork?
           </h2>
           <p className="mx-auto mt-space-4 max-w-xl text-body-lg text-dark-on-surface-variant">
-            Create your free payNEXT wallet in two minutes and send your first transfer with ৳0
-            fee.
+            Create your free payNEXT wallet in two minutes and send your first transfer with ৳0 fee.
           </p>
           <div className="mt-space-8 flex justify-center">
             <ButtonLink to="/signup" variant="dark-primary" size="lg">

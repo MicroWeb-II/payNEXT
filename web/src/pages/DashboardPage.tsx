@@ -109,7 +109,8 @@ const QUICK_ACTIONS: { id: string; label: string; icon: IconName; message: strin
 export function DashboardPage() {
   useDocumentMeta({
     title: 'Dashboard — payNEXT',
-    description: 'View your wallet balance, quick actions, recent activity, and weekly spending insights.',
+    description:
+      'View your wallet balance, quick actions, recent activity, and weekly spending insights.',
   });
 
   const [currency, setCurrency] = useState<Currency>('BDT');
@@ -118,7 +119,9 @@ export function DashboardPage() {
   const [actionNotice, setActionNotice] = useState('');
 
   const displayMoney = (amountBdt: number) =>
-    currency === 'BDT' ? formatBdt(amountBdt, { alwaysShowDecimals: true }) : formatUsd(amountBdt * BDT_TO_USD_RATE);
+    currency === 'BDT'
+      ? formatBdt(amountBdt, { alwaysShowDecimals: true })
+      : formatUsd(amountBdt * BDT_TO_USD_RATE);
 
   const visibleTransactions = showEmptyDemo
     ? []
@@ -356,7 +359,9 @@ export function DashboardPage() {
                             />
                           </span>
                           <div className="min-w-0">
-                            <p className="truncate text-body-sm font-semibold text-ink">{tx.name}</p>
+                            <p className="truncate text-body-sm font-semibold text-ink">
+                              {tx.name}
+                            </p>
                             <p className="truncate text-caption text-ink-muted">
                               {tx.subtitle} &middot; {tx.time}
                             </p>
