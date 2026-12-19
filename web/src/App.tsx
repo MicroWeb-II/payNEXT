@@ -1,12 +1,34 @@
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { Layout } from './components/Layout';
+import { ScrollToHash } from './components/ScrollToHash';
+
+function PlaceholderPage({ title }: { title: string }) {
+  return (
+    <Layout>
+      <section className="mx-auto max-w-4xl px-space-6 py-space-24 text-center">
+        <h1 className="text-h2-section font-bold text-ink">{title}</h1>
+        <p className="mt-space-4 text-body-lg text-ink-secondary">
+          This route is wired to the shared payNEXT layout.
+        </p>
+      </section>
+    </Layout>
+  );
+}
+
 export function App() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-canvas px-space-6 text-ink">
-      <div className="text-center">
-        <h1 className="text-display font-bold tracking-tight">payNEXT</h1>
-        <p className="mt-space-3 text-body-lg text-ink-secondary">
-          Digital wallet design system scaffold ready.
-        </p>
-      </div>
-    </main>
+    <BrowserRouter>
+      <ScrollToHash />
+      <Routes>
+        <Route path="/" element={<PlaceholderPage title="payNEXT Landing" />} />
+        <Route path="/signup" element={<PlaceholderPage title="Open a wallet" />} />
+        <Route path="/login" element={<PlaceholderPage title="Log in" />} />
+        <Route path="/dashboard" element={<PlaceholderPage title="Dashboard" />} />
+        <Route path="/terms" element={<PlaceholderPage title="Terms of Service" />} />
+        <Route path="/privacy" element={<PlaceholderPage title="Privacy Policy" />} />
+        <Route path="/licenses" element={<PlaceholderPage title="Licenses" />} />
+        <Route path="*" element={<PlaceholderPage title="Page not found" />} />
+      </Routes>
+    </BrowserRouter>
   );
 }
