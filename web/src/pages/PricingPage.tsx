@@ -22,9 +22,7 @@ export function PricingPage() {
       <section className="bg-canvas py-space-16 lg:py-space-20">
         <div className="mx-auto max-w-7xl px-space-4 sm:px-space-6 lg:px-space-8">
           <div className="max-w-3xl">
-            <h1 className="text-display font-bold text-ink">
-              Simple fees with no monthly charge.
-            </h1>
+            <h1 className="text-display font-bold text-ink">Simple fees with no monthly charge.</h1>
             <p className="mt-space-4 text-body-lg text-ink-secondary">
               Personal accounts send and receive free. Merchants pay a flat 0.5% fee on received
               payments.
