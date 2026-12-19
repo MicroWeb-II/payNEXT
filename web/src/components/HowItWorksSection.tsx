@@ -96,13 +96,11 @@ export function HowItWorksSection() {
     >
       <div className="mx-auto max-w-7xl px-space-4 sm:px-space-6 lg:px-space-8">
         <div className="max-w-2xl">
-          <Pill variant="brand">How it works</Pill>
-          <h2 className="mt-space-4 text-h2-section font-bold text-ink">
-            From sign-up to settled in three steps
+          <h2 className="text-h2-section font-bold text-ink">
+            Open, fund, and send in three steps
           </h2>
           <p className="mt-space-3 text-body-lg text-ink-secondary">
-            Designed to stay out of your way. Every transfer shows the exact amount, fee, and status
-            before you tap send.
+            Every transfer displays the exact amount, fee, and settlement status before you confirm.
           </p>
         </div>
 
