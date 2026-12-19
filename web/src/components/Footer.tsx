@@ -2,14 +2,13 @@ import { Link } from 'react-router-dom';
 import { BrandLogo } from './BrandLogo';
 
 const PRODUCT_LINKS = [
-  { label: 'Wallet', to: '/#features' },
-  { label: 'QR Pay', to: '/#features' },
-  { label: 'Pricing', to: '/#pricing' },
-  { label: 'Security', to: '/#security' },
+  { label: 'Product', to: '/product' },
+  { label: 'Pricing', to: '/pricing' },
+  { label: 'Security', to: '/security' },
+  { label: 'Help', to: '/help' },
 ] as const;
 
 const RESOURCE_LINKS = [
-  { label: 'How it works', to: '/#how-it-works' },
   { label: 'Dashboard demo', to: '/dashboard' },
   { label: 'Open a wallet', to: '/signup' },
   { label: 'Log in', to: '/login' },

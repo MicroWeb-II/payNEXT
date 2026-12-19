@@ -180,7 +180,7 @@ export function DashboardPage() {
             <h1 className="text-h1-auth font-bold text-ink">Wallet overview</h1>
             <p className="mt-1 text-body-sm text-ink-secondary">
               Personal account &middot;{' '}
-              <Link to="/#pricing" className="font-medium text-brand-button hover:text-brand-hover">
+              <Link to="/pricing" className="font-medium text-brand-button hover:text-brand-hover">
                 View transparent pricing
               </Link>
             </p>
@@ -445,7 +445,7 @@ export function DashboardPage() {
                 Person-to-person transfers inside payNEXT have a ৳0 fee with instant receipts.
               </p>
               <Link
-                to="/#pricing"
+                to="/pricing"
                 className="mt-space-4 inline-flex items-center gap-1.5 text-body-sm font-semibold text-brand-button hover:text-brand-hover"
               >
                 Try the fee calculator

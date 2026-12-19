@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { BrandLogo } from './BrandLogo';
 import { ButtonLink } from './Button';
 import { Icon } from './Icon';
 
 const NAV_LINKS = [
-  { label: 'Product', to: '/#features' },
-  { label: 'Pricing', to: '/#pricing' },
-  { label: 'Security', to: '/#security' },
-  { label: 'Help', to: '/#how-it-works' },
+  { label: 'Product', to: '/product' },
+  { label: 'Pricing', to: '/pricing' },
+  { label: 'Security', to: '/security' },
+  { label: 'Help', to: '/help' },
 ] as const;
 
 export function Navbar() {
@@ -46,13 +46,19 @@ export function Navbar() {
 
         <nav aria-label="Primary" className="hidden items-center gap-space-8 md:flex">
           {NAV_LINKS.map((link) => (
-            <Link
+            <NavLink
               key={link.label}
               to={link.to}
-              className="rounded-button px-space-1 py-space-1 text-body-sm font-medium text-ink-secondary transition-colors duration-fast hover:text-ink"
+              className={({ isActive }) =>
+                `rounded-button px-space-1 py-space-1 text-body-sm transition-colors duration-fast ${
+                  isActive
+                    ? 'font-semibold text-brand-button'
+                    : 'font-medium text-ink-secondary hover:text-ink'
+                }`
+              }
             >
               {link.label}
-            </Link>
+            </NavLink>
           ))}
         </nav>
 
@@ -91,12 +97,18 @@ export function Navbar() {
           <ul className="flex flex-col gap-space-1">
             {NAV_LINKS.map((link) => (
               <li key={link.label}>
-                <Link
+                <NavLink
                   to={link.to}
-                  className="block rounded-button px-space-3 py-space-3 text-base font-medium text-ink-secondary hover:bg-surface hover:text-ink"
+                  className={({ isActive }) =>
+                    `block rounded-button px-space-3 py-space-3 text-base transition-colors duration-fast ${
+                      isActive
+                        ? 'bg-brand-tint font-semibold text-brand-button'
+                        : 'font-medium text-ink-secondary hover:bg-surface hover:text-ink'
+                    }`
+                  }
                 >
                   {link.label}
-                </Link>
+                </NavLink>
               </li>
             ))}
           </ul>
