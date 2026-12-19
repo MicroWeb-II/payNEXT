@@ -3,8 +3,14 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../components/AuthLayout';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
+import { useDocumentMeta } from '../lib/useDocumentMeta';
 
 export function LoginPage() {
+  useDocumentMeta({
+    title: 'Log in — payNEXT',
+    description: 'Sign in to your payNEXT wallet to send money and track recent activity.',
+  });
+
   const navigate = useNavigate();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');

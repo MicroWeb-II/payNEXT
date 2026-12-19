@@ -4,6 +4,7 @@ import { AuthLayout } from '../components/AuthLayout';
 import { BrandLogo } from '../components/BrandLogo';
 import { Button, ButtonLink } from '../components/Button';
 import { Icon } from '../components/Icon';
+import { useDocumentMeta } from '../lib/useDocumentMeta';
 
 type Step = 1 | 2 | 3;
 
@@ -14,6 +15,11 @@ const STEP_LABELS: { step: Step; label: string }[] = [
 ];
 
 export function SignUpPage() {
+  useDocumentMeta({
+    title: 'Open a wallet — payNEXT',
+    description: 'Create your free payNEXT digital wallet in three quick steps.',
+  });
+
   const [step, setStep] = useState<Step>(1);
   const [contact, setContact] = useState('');
   const [password, setPassword] = useState('');

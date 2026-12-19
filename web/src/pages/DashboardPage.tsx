@@ -7,6 +7,7 @@ import { Footer } from '../components/Footer';
 import { Icon, type IconName } from '../components/Icon';
 import { Pill } from '../components/Pill';
 import { formatBdt, formatUsd } from '../lib/fees';
+import { useDocumentMeta } from '../lib/useDocumentMeta';
 
 type Currency = 'BDT' | 'USD';
 type ActivityFilter = 'all' | 'sent' | 'received';
@@ -106,6 +107,11 @@ const QUICK_ACTIONS: { id: string; label: string; icon: IconName; message: strin
 ];
 
 export function DashboardPage() {
+  useDocumentMeta({
+    title: 'Dashboard — payNEXT',
+    description: 'View your wallet balance, quick actions, recent activity, and weekly spending insights.',
+  });
+
   const [currency, setCurrency] = useState<Currency>('BDT');
   const [filter, setFilter] = useState<ActivityFilter>('all');
   const [showEmptyDemo, setShowEmptyDemo] = useState(false);
