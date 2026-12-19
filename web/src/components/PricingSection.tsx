@@ -31,12 +31,12 @@ export function PricingSection() {
     >
       <div className="mx-auto max-w-4xl px-space-4 sm:px-space-6 lg:px-space-8">
         <div className="text-center">
-          <Pill variant="brand">Transparent pricing</Pill>
-          <h2 className="mt-space-4 text-h2-section font-bold text-ink">
+          <h2 className="text-h2-section font-bold text-ink">
             Free to send. 0.5% to receive. No monthly fee.
           </h2>
           <p className="mx-auto mt-space-3 max-w-2xl text-body-lg text-ink-secondary">
-            Slide to see the exact amount received on personal transfers and merchant checkouts.
+            Use the slider to calculate the exact payout for personal transfers and merchant
+            payments.
           </p>
         </div>
 
