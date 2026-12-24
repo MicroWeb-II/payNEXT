@@ -34,6 +34,9 @@ We aim to reply within three working days.
   and rotated on every use. Reusing an old refresh token revokes the whole
   token family. Logout revokes the token; a role change revokes all of the
   user's tokens.
+- Default lifetimes are 15 minutes for access tokens and 7 days for refresh
+  tokens. These are environment-configurable; deployment operators must verify
+  the actual production values.
 - The access token lives in `sessionStorage`, not `localStorage`.
 - Every authenticated request re-reads the user from the database, so
   suspensions and role changes apply immediately.
@@ -74,6 +77,9 @@ We aim to reply within three working days.
 - The `audit_log` table is append-only: database triggers reject `UPDATE`,
   `DELETE` and `TRUNCATE`. When a `paynext_app` database role exists, it is
   granted `INSERT` and `SELECT` only on that table.
+- The application has no audit-log expiry job. The current internal retention
+  baseline and the remaining implementation gaps are documented in
+  [docs/security/data-retention.md](docs/security/data-retention.md).
 - Logs are JSON with a request ID on every line and in the `X-Request-Id`
   response header. Passwords, tokens, cookies and authorization headers are
   redacted.
@@ -84,9 +90,12 @@ We aim to reply within three working days.
 - Secrets come from GitHub Environment secrets and are written to
   `/opt/paynext/.env` on the host by the deploy job. `.env` files are ignored
   by Git and never included in the deploy bundle or images.
-- Images run as a non-root user, are tagged with the Git SHA (never
-  `latest`), and must pass Trivy (no fixable HIGH or CRITICAL findings) before
-  they are pushed. `npm audit --omit=dev` gates high-severity dependencies.
+- The API image runs as the `node` user; the nginx web image uses the upstream
+  nginx container defaults. Images are tagged with the Git SHA (never
+  `latest`) and must pass Trivy (no fixable HIGH or CRITICAL findings) before
+  they are pushed. The existing dependency gate checks server production
+  dependencies; the security-review status and known full-tree audit findings
+  are recorded in [docs/security/review-2026-12.md](docs/security/review-2026-12.md).
 - An OWASP ZAP baseline scan runs against staging after each deploy and
   weekly, and fails on High alerts.
 
