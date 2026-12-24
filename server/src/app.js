@@ -38,8 +38,7 @@ app.use(express.json({ limit: '20kb' }));
 app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 app.use(cookieParser());
 
-// Liveness: the process is up. Readiness (with a DB check) is /api/v1/health.
-app.get('/healthz', (req, res) => res.json({ success: true, status: 'ok' }));
+app.get('/healthz', require('./controllers/healthController'));
 
 // Prometheus scrape endpoint. It is not routed by Caddy (only /api/* is), so it
 // is reachable only on the internal Docker network. An optional bearer token

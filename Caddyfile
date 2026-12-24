@@ -23,7 +23,9 @@
 		respond 404
 	}
 
-	handle /api/* {
+	@backend path /api/* /healthz
+	handle @backend {
+		{$TRACING_DIRECTIVE}
 		reverse_proxy {$API_UPSTREAM:api:3000} {
 			health_uri /healthz
 			health_interval 10s

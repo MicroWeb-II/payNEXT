@@ -9,7 +9,7 @@ const audit = require('../models/auditModel');
 const merchantModel = require('../models/merchantModel');
 const paymentRequestModel = require('../models/paymentRequestModel');
 const walletModel = require('../models/walletModel');
-const { moneyMovementsTotal } = require('../observability/metrics');
+const { recordMovement } = require('../observability/metrics');
 const {
   ApiError,
   withTransaction,
@@ -23,10 +23,6 @@ const {
   appendLedgerEntries,
   gatewayLog,
 } = require('./moneyService');
-
-function recordMetric(type) {
-  moneyMovementsTotal.inc({ type });
-}
 
 async function gatewayMovement(type, { walletId, userId, amount, provider = 'mock', description, auditContext }) {
   const value = normalizeAmount(amount);
@@ -77,7 +73,7 @@ async function gatewayMovement(type, { walletId, userId, amount, provider = 'moc
 
     return { newBalance: balance, currency: wallet.currency, transaction, gateway };
   });
-  recordMetric(type);
+  recordMovement(type, type === 'top_up' ? '/wallets/:id/top-up' : '/wallets/:id/withdraw', result.transaction);
   return result;
 }
 
@@ -138,7 +134,7 @@ async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, au
     // The receiver's balance is private to the receiver.
     return { transfer: transferRow, fromBalance };
   });
-  recordMetric('transfer');
+  recordMovement('transfer', '/transfers', result.transfer);
   return result;
 }
 
@@ -188,7 +184,7 @@ async function payMerchant({ merchantId, amount, fromWalletId, walletNumber, use
 
     return { paymentLog, newBalance };
   });
-  recordMetric('merchant_payment');
+  recordMovement('merchant_payment', '/merchants/pay', result.paymentLog);
   return result;
 }
 
@@ -240,7 +236,7 @@ async function approvePaymentRequest({ requestId, fromWalletId, user, auditConte
 
     return { paymentRequest: paid, newBalance: payerBalance };
   });
-  recordMetric('payment_request');
+  recordMovement('payment_request', '/payment-requests/:id/approve', result.paymentRequest);
   return result;
 }
 
@@ -285,7 +281,7 @@ async function adminAdjust({ walletId, direction, amount, reason, auditContext }
     }, client);
     return { newBalance: balance, transaction };
   });
-  recordMetric(`adjustment_${direction}`);
+  recordMovement(`adjustment_${direction}`, '/admin/wallets/:id/adjustments', result.transaction);
   return result;
 }
 

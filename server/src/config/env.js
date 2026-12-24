@@ -98,6 +98,7 @@ const config = {
   },
 
   metrics: {
+    reconcile: bool('RECONCILIATION_ENABLED', false),
     enabled: bool('METRICS_ENABLED', true),
     token: process.env.METRICS_TOKEN || '',
   },

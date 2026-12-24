@@ -1,5 +1,7 @@
 const idempotencyStore = require('../services/idempotencyStore');
 
+const { idempotencyLookups } = require('../observability/metrics');
+
 const KEY_PATTERN = /^[\x21-\x7E]{8,255}$/;
 
 /**
@@ -38,6 +40,9 @@ function createIdempotencyMiddleware({ required = false } = {}) {
       return next(error);
     }
 
+    if (claim.state === 'new' || claim.state === 'replay') {
+      idempotencyLookups.inc({ result: claim.state === 'new' ? 'miss' : 'hit' });
+    }
     if (claim.state === 'conflict') {
       return res.status(409).json({ success: false, error: 'Idempotency-Key was already used with a different request' });
     }
