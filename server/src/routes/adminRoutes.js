@@ -23,7 +23,7 @@ router.put('/merchants/:id/account', ...writeLimiter, [
   v.uuidParam('id'),
   v.body('payoutMethod').isString().trim().isLength({ min: 2, max: 40 }),
   v.body('payoutDetails').isObject({ strict: true }),
-  v.body('currency').optional().isIn(['USD', 'EUR', 'GBP']).withMessage('Unsupported currency'),
+  v.currency,
 ], validate, admin.configureMerchantAccount);
 router.post('/wallets/:id/freeze', ...writeLimiter, [v.uuidParam('id'), v.reason()], validate, admin.freezeWallet);
 router.post('/wallets/:id/unfreeze', ...writeLimiter, [v.uuidParam('id'), v.reason()], validate, admin.unfreezeWallet);
