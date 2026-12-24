@@ -1,4 +1,5 @@
 const config = require('./config/env');
+const tracing = require('./observability/tracing')(config.tracesEndpoint);
 const logger = require('./observability/logger');
 
 try {
@@ -67,11 +68,14 @@ async function start() {
     }, config.shutdownTimeoutMs);
     forceExit.unref();
 
-    // Stop accepting new connections; the callback fires once in-flight
-    // requests have completed. Idle keep-alive sockets are closed immediately.
+    // A request can finish after close() checks for idle keep-alive sockets.
+    const drain = setInterval(() => server.closeIdleConnections(), 250);
+    drain.unref();
     server.close(async (closeError) => {
+      clearInterval(drain);
       try {
         await pool.end();
+        await tracing?.shutdown().catch((err) => logger.warn({ err }, 'Could not flush traces'));
         logger.info('HTTP server closed and database pool drained');
         process.exit(closeError ? 1 : 0);
       } catch (error) {
@@ -79,7 +83,6 @@ async function start() {
         process.exit(1);
       }
     });
-    if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
   };
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));

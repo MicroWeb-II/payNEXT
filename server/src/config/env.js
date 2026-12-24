@@ -44,6 +44,8 @@ const config = {
   isTest,
   port: int('PORT', 3000),
   logLevel: process.env.LOG_LEVEL || (isTest ? 'silent' : 'info'),
+  tracesEndpoint: process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+  lokiUrl: process.env.LOKI_URL,
   trustProxy: int('TRUST_PROXY_HOPS', 1),
   shutdownTimeoutMs: int('SHUTDOWN_TIMEOUT_MS', 10000),
 
