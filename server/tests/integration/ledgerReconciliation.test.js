@@ -2,7 +2,7 @@ const { register, topUp } = require('../helpers/api');
 const { pool, resetDatabase } = require('../helpers/db');
 const { resetAll } = require('../../src/middleware/rateLimiter');
 const { reconcileLedger } = require('../../src/services/ledgerReconciliation');
-const openingBalanceMigration = require('../../migrations/007_ledger_opening_balances');
+const openingBalanceMigration = require('../../migrations/009_ledger_opening_balances');
 
 beforeEach(async () => {
   await resetDatabase();
