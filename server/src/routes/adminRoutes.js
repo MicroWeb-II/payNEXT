@@ -13,10 +13,18 @@ router.get('/users', ...readLimiter, v.pagination, validate, admin.listUsers);
 router.patch(
   '/users/:id/role',
   ...writeLimiter,
-  [v.uuidParam('id'), v.body('role').isIn(['user', 'admin']).withMessage('role must be user or admin')],
+    [v.uuidParam('id'), v.body('role').isIn(['user', 'merchant', 'admin']).withMessage('role must be user, merchant or admin')],
   validate,
   admin.changeRole,
 );
+router.post('/users/:id/suspend', ...writeLimiter, [v.uuidParam('id'), v.reason()], validate, admin.suspendUser);
+router.post('/merchants/:id/settlements', ...writeLimiter, v.uuidParam('id'), validate, admin.settleMerchant);
+router.put('/merchants/:id/account', ...writeLimiter, [
+  v.uuidParam('id'),
+  v.body('payoutMethod').isString().trim().isLength({ min: 2, max: 40 }),
+  v.body('payoutDetails').isObject({ strict: true }),
+  v.body('currency').optional().isIn(['USD', 'EUR', 'GBP']).withMessage('Unsupported currency'),
+], validate, admin.configureMerchantAccount);
 router.post('/wallets/:id/freeze', ...writeLimiter, [v.uuidParam('id'), v.reason()], validate, admin.freezeWallet);
 router.post('/wallets/:id/unfreeze', ...writeLimiter, [v.uuidParam('id'), v.reason()], validate, admin.unfreezeWallet);
 router.post(

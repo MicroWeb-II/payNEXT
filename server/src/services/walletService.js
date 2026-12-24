@@ -142,21 +142,21 @@ async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, au
   return result;
 }
 
-async function resolvePayerWallet(client, userId, walletId) {
+async function resolvePayerWallet(client, userId, walletId, walletNumber) {
   if (walletId) return lockWallet(client, walletId);
-  const wallets = await walletModel.listByUser(userId, client);
-  const primary = wallets.find((w) => w.status === 'active') || wallets[0];
-  return primary ? lockWallet(client, primary.id) : undefined;
+  if (!walletNumber) throw new ApiError('fromWalletId or walletNumber is required', 400);
+  const wallet = await walletModel.findByNumber(walletNumber, client);
+  return wallet ? lockWallet(client, wallet.id) : undefined;
 }
 
-async function payMerchant({ merchantId, amount, fromWalletId, userId, auditContext }) {
+async function payMerchant({ merchantId, amount, fromWalletId, walletNumber, userId, auditContext }) {
   const value = normalizeAmount(amount);
   const result = await withTransaction(async (client) => {
     const merchant = await merchantModel.findById(merchantId, { db: client });
     if (!merchant || merchant.status === 'deleted') throw new ApiError('Merchant not found', 404);
     if (merchant.status !== 'active') throw new ApiError('Merchant is not accepting payments', 409);
 
-    const wallet = assertUsableWallet(await resolvePayerWallet(client, userId, fromWalletId), { userId });
+    const wallet = assertUsableWallet(await resolvePayerWallet(client, userId, fromWalletId, walletNumber), { userId });
     const newBalance = await debit(client, wallet.id, value);
     if (newBalance === undefined) throw new ApiError('Insufficient balance to pay merchant', 400);
 

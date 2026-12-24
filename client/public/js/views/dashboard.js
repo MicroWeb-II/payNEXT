@@ -77,7 +77,11 @@ async function loadWallets() {
       const created = await apiRequest("/wallets", { method: "POST", body: JSON.stringify({ currency: "USD" }) });
       wallets = created ? [created] : [];
     }
-    activeWallet = wallets.find((w) => w.status === "active") || wallets[0] || null;
+    // Keep the dashboard's default stable across API/database ordering. Users
+    // can still choose an individual wallet through wallet-specific actions.
+    activeWallet = wallets
+      .filter((w) => w.status === "active")
+      .sort((a, b) => String(a.wallet_number).localeCompare(String(b.wallet_number)))[0] || null;
     renderWallet(activeWallet);
     return activeWallet;
   } catch (error) {
