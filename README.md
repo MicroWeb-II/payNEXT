@@ -114,6 +114,8 @@ Money-moving `POST`s (top-up, withdraw, transfers, merchant payments, approving 
 
 The `ledger_entries` table is append-only. Every posting is grouped by its business transaction ID and currency, and a deferred database constraint rejects transactions without at least two entries or with unequal total debits and credits. Wallet movements are paired with another wallet, a merchant account, or a named system clearing account.
 
+The database uniquely scopes idempotency keys to a user and endpoint, validates the stored SHA-256 payload hash, and prevents changing that hash after a key is claimed. Expired keys are reclaimed by deleting the expired claim and inserting a new one.
+
 ## 🔄 Branches and delivery
 
 Work happens on `devs`, is merged into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>`, deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production is promoted by hand with the **Deploy** workflow.

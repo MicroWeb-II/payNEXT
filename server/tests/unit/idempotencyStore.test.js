@@ -53,12 +53,23 @@ describe('begin', () => {
     pool.query
       .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rows: [{ request_hash: HASH, response_status: 200, created_at: old }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'x' }] })
       .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'x' }] });
     await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({ state: 'new' });
 
     pool.query
       .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rows: [{ request_hash: HASH, response_status: 200, created_at: old }] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] });
+    await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({ state: 'processing' });
+  });
+
+  test('loses an expired-key claim when another request inserts after expiry is deleted', async () => {
+    const old = new Date(Date.now() - store.TTL_MS - 1000).toISOString();
+    pool.query
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
+      .mockResolvedValueOnce({ rows: [{ request_hash: HASH, response_status: 200, created_at: old }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'expired' }] })
       .mockResolvedValueOnce({ rowCount: 0, rows: [] });
     await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({ state: 'processing' });
   });
