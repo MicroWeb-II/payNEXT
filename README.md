@@ -118,6 +118,8 @@ The database uniquely scopes idempotency keys to a user and endpoint, validates 
 
 Run `cd server && npm run reconcile:ledger` on a schedule (for example, hourly via cron) using the API's database environment. It checks each wallet balance against that wallet's net ledger flow, logs an ERROR and exits non-zero on any difference (including orphaned wallet ledger accounts); route those error logs or failed job runs to the operations alert channel.
 
+Future payment integrations implement `topUp({ amount, currency, idempotencyKey, metadata })` and `withdraw(...)`, returning a normalized `{ providerTransactionId }` result. Wrap the adapter with `protectPaymentProvider` from `server/src/services/paymentProviders/protectedPaymentProvider.js`; the shared `CircuitBreaker` opens after consecutive classified provider failures, admits one half-open probe after its reset timeout, and rethrows original provider errors. Supply `shouldTrip(error)` to avoid counting business declines as provider outages. No Stripe/PayPal adapter is enabled; breaker state is process-local, so each API replica has its own breaker.
+
 ## 🔄 Branches and delivery
 
 Work happens on `devs`, is merged into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>`, deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production is promoted by hand with the **Deploy** workflow.
