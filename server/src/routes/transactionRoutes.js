@@ -11,7 +11,7 @@ router.get(
   '/',
   requireAuth,
   ...readLimiter,
-  [...v.pagination, v.transactionType, v.query('walletId').optional().isUUID().withMessage('walletId must be a valid UUID'), v.query('walletNumber').optional().isString().matches(/^PAYNX-[0-9]{6}$/i).withMessage('walletNumber must look like PAYNX-123456')],
+  [...v.pagination, v.transactionType, v.query('walletId').optional().isUUID().withMessage('walletId must be a valid UUID'), v.query('walletNumber').optional().isString().toUpperCase().matches(/^PAYNX-[0-9]{6}$/i).withMessage('walletNumber must look like PAYNX-123456')],
   validate,
   transactionController.getHistory,
 );
