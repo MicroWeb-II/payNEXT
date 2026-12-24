@@ -112,7 +112,7 @@ Login and register return `{ user, token, tokenType, expiresIn }` and set the re
 
 Money-moving `POST`s (top-up, withdraw, transfers, merchant payments, approving a request, admin adjustments) require an `Idempotency-Key` header (8 to 255 printable characters). Replaying the same key with the same body returns the original response; a different body returns `409`.
 
-The `ledger_entries` table is append-only. Every posting is grouped by its business transaction ID and currency, and a deferred database constraint rejects transactions without at least two entries or with unequal total debits and credits. Wallet movements are paired with another wallet, a merchant account, or a named system clearing account.
+The `ledger_entries` table is append-only. Migration 007 seeds every pre-existing wallet's verified opening balance against the `opening-balance-equity` system account, subtracting any wallet ledger activity already posted; it aborts rather than seed if currencies differ or existing ledger flows exceed a wallet balance. Fresh wallets start at zero. Every posting is grouped by its business transaction ID and currency, and a deferred database constraint rejects transactions without at least two entries or with unequal total debits and credits. Wallet movements are paired with another wallet, a merchant account, or a named system clearing account.
 
 The database uniquely scopes idempotency keys to a user and endpoint, validates the stored SHA-256 payload hash, and prevents changing that hash after a key is claimed. Expired keys are reclaimed by deleting the expired claim and inserting a new one.
 
