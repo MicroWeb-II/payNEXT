@@ -101,16 +101,19 @@ test('a merchant can receive a BDT settlement only once and has no admin privile
   const payer = await register();
   const merchant = await createMerchant(admin);
   const role = await api('patch', `/api/v1/admin/users/${payer.user.id}/role`).set(admin.auth).send({ role: 'merchant' });
+  expect(role.status).toBe(200);
   expect(role.body.data.role).toBe('merchant');
   const path = `/api/v1/admin/merchants/${merchant.id}`;
   const account = { payoutMethod: 'bank', payoutDetails: {}, currency: 'BDT' };
   expect((await api('put', `${path}/account`).set(payer.auth).send(account)).status).toBe(403);
+  expect((await api('put', `${path}/account`).set(admin.auth).send({ ...account, currency: 'EUR' })).status).toBe(400);
+  expect((await api('put', `${path}/account`).set(admin.auth).send({ ...account, currency: 'USD' })).status).toBe(200);
   expect((await api('put', `${path}/account`).set(admin.auth).send(account)).status).toBe(200);
 
   const wallet = await api('post', '/api/v1/wallets').set(payer.auth).send({ currency: 'BDT' });
   await topUp(payer, '10.00', wallet.body.data.id);
-  const pay = (body) => api('post', '/api/v1/merchants/pay').set(payer.auth).send({ merchantId: merchant.id, amount: '2.00', ...body });
-  expect((await pay({})).status).toBe(400);
+  const pay = (wallet) => api('post', '/api/v1/merchants/pay').set(payer.auth).send({ merchantId: merchant.id, amount: '2.00', ...wallet });
+  expect((await pay({})).status).toBe(400); // wallet selection is mandatory
   expect((await pay({ walletNumber: wallet.body.data.wallet_number })).status).toBe(200);
   const settle = () => api('post', `${path}/settlements`).set(admin.auth);
   expect((await settle()).body.data).toMatchObject({ currency: 'BDT', paymentCount: 1, amount: '2.00' });
