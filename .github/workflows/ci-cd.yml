@@ -247,8 +247,6 @@ jobs:
     with:
       environment: staging
       image_tag: ${{ needs.images.outputs.tag }}
-    secrets:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   pre-deploy-gate:
     name: Pre-deploy production gate
@@ -294,5 +292,3 @@ jobs:
     with:
       environment: production
       image_tag: ${{ needs.pre-deploy-gate.outputs.image_tag }}
-    secrets:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
