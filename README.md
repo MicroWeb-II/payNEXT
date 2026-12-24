@@ -116,6 +116,8 @@ The `ledger_entries` table is append-only. Every posting is grouped by its busin
 
 The database uniquely scopes idempotency keys to a user and endpoint, validates the stored SHA-256 payload hash, and prevents changing that hash after a key is claimed. Expired keys are reclaimed by deleting the expired claim and inserting a new one.
 
+Run `cd server && npm run reconcile:ledger` on a schedule (for example, hourly via cron) using the API's database environment. It checks each wallet balance against that wallet's net ledger flow, logs an ERROR and exits non-zero on any difference (including orphaned wallet ledger accounts); route those error logs or failed job runs to the operations alert channel.
+
 ## 🔄 Branches and delivery
 
 Work happens on `devs`, is merged into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>`, deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production is promoted by hand with the **Deploy** workflow.
