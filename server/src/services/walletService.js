@@ -20,6 +20,7 @@ const {
   credit,
   debit,
   logTx,
+  appendLedgerEntries,
   gatewayLog,
 } = require('./moneyService');
 
@@ -52,6 +53,20 @@ async function gatewayMovement(type, { walletId, userId, amount, provider = 'moc
       referenceId: gateway.id,
       description: description || `${type === 'top_up' ? 'Top-up' : 'Withdrawal'} via ${provider}`,
     });
+    await appendLedgerEntries(client, transaction.id, wallet.currency, [
+      {
+        accountType: 'wallet',
+        accountId: wallet.id,
+        direction: type === 'top_up' ? 'debit' : 'credit',
+        amount: value,
+      },
+      {
+        accountType: 'system',
+        accountId: 'payment-provider-clearing',
+        direction: type === 'top_up' ? 'credit' : 'debit',
+        amount: value,
+      },
+    ]);
     await audit.log({
       ...auditContext,
       action: type === 'top_up' ? 'wallet_top_up' : 'wallet_withdraw',
@@ -108,6 +123,10 @@ async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, au
       referenceId: transferRow.id,
       description: note || `Received from ${from.wallet_number}`,
     });
+    await appendLedgerEntries(client, transferRow.id, from.currency, [
+      { accountType: 'wallet', accountId: from.id, direction: 'credit', amount: value },
+      { accountType: 'wallet', accountId: to.id, direction: 'debit', amount: value },
+    ]);
     await audit.log({
       ...auditContext,
       action: 'wallet_transfer',
@@ -147,7 +166,7 @@ async function payMerchant({ merchantId, amount, fromWalletId, userId, auditCont
       amount: value,
       currency: wallet.currency,
     });
-    await logTx(client, {
+    const transaction = await logTx(client, {
       walletId: wallet.id,
       type: 'merchant_payment',
       amount: value,
@@ -155,6 +174,10 @@ async function payMerchant({ merchantId, amount, fromWalletId, userId, auditCont
       referenceId: paymentLog.id,
       description: `Payment to ${merchant.name}`,
     });
+    await appendLedgerEntries(client, paymentLog.id, wallet.currency, [
+      { accountType: 'wallet', accountId: wallet.id, direction: 'credit', amount: value },
+      { accountType: 'merchant', accountId: merchant.id, direction: 'debit', amount: value },
+    ]);
     await audit.log({
       ...auditContext,
       action: 'merchant_payment',
@@ -202,6 +225,10 @@ async function approvePaymentRequest({ requestId, fromWalletId, user, auditConte
       referenceId: request.id,
       description: request.note || `Request paid by ${payerWallet.wallet_number}`,
     });
+    await appendLedgerEntries(client, request.id, request.currency, [
+      { accountType: 'wallet', accountId: payerWallet.id, direction: 'credit', amount },
+      { accountType: 'wallet', accountId: requesterWallet.id, direction: 'debit', amount },
+    ]);
     const paid = await paymentRequestModel.markPaid(client, request.id, payerWallet.id);
     await audit.log({
       ...auditContext,
@@ -235,6 +262,20 @@ async function adminAdjust({ walletId, direction, amount, reason, auditContext }
       balanceAfter: balance,
       description: `Admin adjustment: ${reason}`,
     });
+    await appendLedgerEntries(client, transaction.id, wallet.currency, [
+      {
+        accountType: 'wallet',
+        accountId: wallet.id,
+        direction: direction === 'credit' ? 'debit' : 'credit',
+        amount: value,
+      },
+      {
+        accountType: 'system',
+        accountId: 'admin-adjustment-clearing',
+        direction: direction === 'credit' ? 'credit' : 'debit',
+        amount: value,
+      },
+    ]);
     await audit.log({
       ...auditContext,
       action: 'admin_adjustment',
