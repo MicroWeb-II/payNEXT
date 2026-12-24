@@ -4,7 +4,19 @@ const { pool } = require('../helpers/db');
 
 afterAll(() => pool.end());
 
-test('liveness and readiness endpoints', async () => {
+test('readiness returns 503 when PostgreSQL is unavailable', async () => {
+  const query = jest.spyOn(pool, 'query').mockRejectedValueOnce(new Error('offline'));
+  try {
+    const response = await api('get', '/healthz');
+    expect(query).toHaveBeenCalledWith('SELECT 1');
+    expect(response.status).toBe(503);
+    expect(response.body.database).toBe('unavailable');
+  } finally {
+    query.mockRestore();
+  }
+});
+
+test('both readiness endpoints check PostgreSQL', async () => {
   expect((await api('get', '/healthz')).status).toBe(200);
   const ready = await api('get', '/api/v1/health');
   expect(ready.status).toBe(200);
@@ -27,6 +39,8 @@ test('exposes Prometheus metrics with request counters and latency histograms', 
   expect(res.headers['content-type']).toMatch(/text\/plain/);
   expect(res.text).toMatch(/paynext_http_requests_total\{method="GET",route="\/api\/v1\/health",status="200"\}/);
   expect(res.text).toContain('paynext_http_request_duration_seconds_bucket');
+  expect(res.text).toContain('paynext_db_pool{state="idle"}');
+  expect(res.text).toContain('paynext_db_slow_queries ');
 });
 
 test('unknown routes, malformed JSON and oversized bodies return clean errors', async () => {

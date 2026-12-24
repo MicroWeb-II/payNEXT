@@ -17,6 +17,18 @@ const refreshTokenService = require('./services/refreshTokenService');
 const HOUSEKEEPING_INTERVAL_MS = 60 * 60 * 1000;
 
 async function housekeeping() {
+  if (config.metrics.reconcile) {
+    try {
+      const { reconcileLedger } = require('./services/ledgerReconciliation');
+      const { discrepancies } = require('./observability/metrics');
+      const { discrepancy_count: count } = await reconcileLedger();
+      discrepancies.set(count);
+      if (count) logger.error({ count }, 'Ledger reconciliation discrepancy');
+    } catch (err) {
+      logger.error({ err }, 'Ledger reconciliation failed');
+    }
+  }
+
   try {
     const [keys, tokens] = await Promise.all([
       idempotencyStore.purgeExpired(),

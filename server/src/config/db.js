@@ -27,5 +27,7 @@ async function checkReadiness() {
   await pool.query('SELECT 1');
 }
 
+require('../observability/metrics').monitorPool(pool);
+
 module.exports = pool;
 module.exports.checkReadiness = checkReadiness;

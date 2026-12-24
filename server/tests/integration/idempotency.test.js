@@ -105,3 +105,17 @@ test('expired keys can be reused', async () => {
   expect(again.headers['idempotent-replayed']).toBeUndefined();
   expect(await balance(user)).toBe('2.00');
 });
+
+test('replays count as hits without doubling the top-up volume', async () => {
+  const { register: metrics } = require('../../src/observability/metrics');
+  metrics.resetMetrics();
+  const user = await register();
+  const pay = () => api('post', `/api/v1/wallets/${user.wallet.id}/top-up`)
+    .set(user.auth).set('Idempotency-Key', 'metrics-test').send({ amount: '2.50' });
+  expect((await pay()).status).toBe(201);
+  expect((await pay()).headers['idempotent-replayed']).toBe('true');
+  const text = await metrics.metrics();
+  expect(text).toContain('paynext_money_volume_total{route="/api/v1/wallets/:id/top-up",currency="USD"} 2.5');
+  expect(text).toContain('paynext_idempotency_lookups_total{result="hit"} 1');
+  expect(text).toContain('paynext_idempotency_lookups_total{result="miss"} 1');
+});

@@ -23,7 +23,9 @@ ${TLS_BLOCK}
 		respond 404
 	}
 
-	handle /api/* {
+	@backend path /api/* /healthz
+	handle @backend {
+		{$$TRACING_DIRECTIVE}
 		reverse_proxy ${API_UPSTREAM} {
 			health_uri /healthz
 			health_interval ${HEALTH_INTERVAL}
