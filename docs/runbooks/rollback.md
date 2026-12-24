@@ -9,10 +9,12 @@ the current schema.
 
 You usually do not need to act:
 
-- `deploy.sh` rolls back if the new API container does not become healthy
+- `deploy.sh` rolls back if the new container slot does not become healthy
   within `HEALTH_TIMEOUT` seconds (default 180).
-- The Deploy workflow rolls back if the public smoke tests fail after a
-  deploy.
+- In production (blue-green), the previous slot and its image tag are kept warm
+  during post-deploy smoke tests. If smoke tests fail, the Deploy workflow
+  automatically reverts the Caddy upstream back to the previous slot without
+  rebuilding, drains the failed slot, and verifies `/api/v1/health`.
 
 Both cases are visible in the workflow run summary.
 

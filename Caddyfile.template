@@ -1,0 +1,38 @@
+# Rendered per environment by ops/caddy/render-caddyfile.sh from environment variables.
+# Do not hardcode environment-specific domains, TLS settings, or upstreams here.
+${SITE_ADDRESSES} {
+	encode zstd gzip
+${TLS_BLOCK}
+	# Headers common to every response; the web and API containers add
+	# their own content-specific headers (CSP, frame options, ...).
+	header {
+		Strict-Transport-Security "${HSTS_VALUE}"
+		-Server
+		-Via
+		-X-Powered-By
+	}
+
+	log {
+		output stdout
+		format json
+		level ${CADDY_LOG_LEVEL}
+	}
+
+	# Prometheus metrics stay on the internal network only.
+	handle /metrics* {
+		respond 404
+	}
+
+	@backend path /api/* /healthz
+	handle @backend {
+		{$$TRACING_DIRECTIVE}
+		reverse_proxy ${API_UPSTREAM} {
+			health_uri /healthz
+			health_interval ${HEALTH_INTERVAL}
+		}
+	}
+
+	handle {
+		reverse_proxy ${WEB_UPSTREAM}
+	}
+}

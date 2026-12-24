@@ -23,7 +23,7 @@ jobs:
     env:
       DOMAIN: ${{ secrets.DOMAIN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Check target
         id: target
@@ -48,7 +48,7 @@ jobs:
         if: steps.target.outputs.ready == 'true'
         run: python3 .zap/evaluate.py zap-report/report.json >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && steps.target.outputs.ready == 'true'
         with:
           name: zap-baseline-report

@@ -79,6 +79,7 @@ const payMerchant = async (req, res, next) => {
     const data = await walletService.payMerchant({
       merchantId: req.validated.merchantId,
       fromWalletId: req.validated.fromWalletId,
+      walletNumber: req.validated.walletNumber,
       amount: req.body.amount,
       userId: req.user.sub,
       auditContext: audit.contextFrom(req),

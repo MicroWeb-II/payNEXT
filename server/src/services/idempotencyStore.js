@@ -61,16 +61,23 @@ async function begin(userId, key, endpoint, requestHash) {
   if (!record) return { state: 'processing' };
 
   if (isExpired(record)) {
-    // Atomically re-claim an expired key; a concurrent re-claim loses the race.
-    const reset = await pool.query(
-      `UPDATE idempotency_keys
-       SET request_hash = $4, response_status = NULL, response_body = NULL, created_at = CURRENT_TIMESTAMP
+    const expired = await pool.query(
+      `DELETE FROM idempotency_keys
        WHERE user_id = $1 AND idempotency_key = $2 AND endpoint = $3
-         AND created_at < NOW() - ($5::int * INTERVAL '1 hour')
+         AND created_at < NOW() - ($4::int * INTERVAL '1 hour')
        RETURNING id`,
-      [userId, key, endpoint, requestHash, config.idempotency.ttlHours],
+      [userId, key, endpoint, config.idempotency.ttlHours],
     );
-    return reset.rowCount ? { state: 'new' } : { state: 'processing' };
+    if (!expired.rowCount) return { state: 'processing' };
+
+    const reclaimed = await pool.query(
+      `INSERT INTO idempotency_keys (idempotency_key, user_id, endpoint, request_hash)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (idempotency_key, user_id, endpoint) DO NOTHING
+       RETURNING id`,
+      [key, userId, endpoint, requestHash],
+    );
+    return reclaimed.rowCount ? { state: 'new' } : { state: 'processing' };
   }
 
   if (String(record.request_hash).trim() !== requestHash) return { state: 'conflict' };

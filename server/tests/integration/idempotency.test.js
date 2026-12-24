@@ -53,6 +53,35 @@ test('keys are scoped per user and per endpoint', async () => {
   expect([r1.status, r2.status]).toEqual([201, 201]);
 });
 
+test('the database enforces scoped key uniqueness and immutable payload hashes', async () => {
+  const user = await register();
+  const parameters = ['database-key-0001', user.user.id, '/api/v1/transfers', 'a'.repeat(64)];
+  await pool.query(
+    `INSERT INTO idempotency_keys (idempotency_key, user_id, endpoint, request_hash)
+     VALUES ($1, $2, $3, $4)`,
+    parameters,
+  );
+  await expect(pool.query(
+    `INSERT INTO idempotency_keys (idempotency_key, user_id, endpoint, request_hash)
+     VALUES ($1, $2, $3, $4)`,
+    [...parameters.slice(0, 3), 'b'.repeat(64)],
+  )).rejects.toMatchObject({ code: '23505' });
+  await expect(pool.query(
+    `INSERT INTO idempotency_keys (idempotency_key, user_id, endpoint, request_hash)
+     VALUES ('invalid-hash-key-01', $1, $2, 'invalid')`,
+    parameters.slice(1, 3),
+  )).rejects.toMatchObject({ code: '23514' });
+  const stored = await pool.query(
+    `SELECT id FROM idempotency_keys
+     WHERE idempotency_key = $1 AND user_id = $2 AND endpoint = $3`,
+    parameters.slice(0, 3),
+  );
+  await expect(pool.query(
+    'UPDATE idempotency_keys SET request_hash = $2 WHERE id = $1',
+    [stored.rows[0].id, 'b'.repeat(64)],
+  )).rejects.toMatchObject({ code: '55000' });
+});
+
 test('client errors are stored and replayed; malformed keys are rejected', async () => {
   const user = await register();
   const withdraw = () => api('post', `/api/v1/wallets/${user.wallet.id}/withdraw`)
@@ -75,4 +104,18 @@ test('expired keys can be reused', async () => {
   expect(again.status).toBe(201);
   expect(again.headers['idempotent-replayed']).toBeUndefined();
   expect(await balance(user)).toBe('2.00');
+});
+
+test('replays count as hits without doubling the top-up volume', async () => {
+  const { register: metrics } = require('../../src/observability/metrics');
+  metrics.resetMetrics();
+  const user = await register();
+  const pay = () => api('post', `/api/v1/wallets/${user.wallet.id}/top-up`)
+    .set(user.auth).set('Idempotency-Key', 'metrics-test').send({ amount: '2.50' });
+  expect((await pay()).status).toBe(201);
+  expect((await pay()).headers['idempotent-replayed']).toBe('true');
+  const text = await metrics.metrics();
+  expect(text).toContain('paynext_money_volume_total{route="/api/v1/wallets/:id/top-up",currency="USD"} 2.5');
+  expect(text).toContain('paynext_idempotency_lookups_total{result="hit"} 1');
+  expect(text).toContain('paynext_idempotency_lookups_total{result="miss"} 1');
 });

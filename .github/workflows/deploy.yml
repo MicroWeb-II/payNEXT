@@ -18,6 +18,10 @@ on:
       image_tag:
         type: string
         required: true
+    outputs:
+      image_tag:
+        description: Verified image tag deployed to the target environment
+        value: ${{ jobs.deploy.outputs.image_tag }}
   workflow_dispatch:
     inputs:
       environment:
@@ -38,11 +42,80 @@ on:
 permissions:
   contents: read
   packages: read
+  checks: read
 
 jobs:
+  pre-deploy-gate:
+    name: Pre-deploy gate (manual production promotion)
+    if: github.event_name == 'workflow_dispatch' && inputs.environment == 'production' && (inputs.action || 'deploy') == 'deploy'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify commit passed CI tests, security scan, and staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          if ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::image_tag must be a full 40-character Git SHA (got '$IMAGE_TAG')"
+            exit 1
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${IMAGE_TAG}/check-runs" --paginate \
+            --jq '.check_runs[] | {id, name, status, conclusion}' > "$RUNNER_TEMP/check-runs.jsonl"
+          python3 - "$RUNNER_TEMP/check-runs.jsonl" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as checks:
+              runs = [json.loads(line) for line in checks]
+          required = [
+              "Unit and integration tests",
+              "Browser smoke test",
+              "Dependency audit",
+              "Build and scan api image",
+              "Build and scan web image",
+              "Deploy to staging",
+          ]
+          by_name = {}
+          for run in runs:
+              name = run["name"]
+              if name == "Deploy to staging / deploy staging":
+                  name = "Deploy to staging"
+              if name not in by_name or run["id"] > by_name[name]["id"]:
+                  by_name[name] = run
+          missing_or_failed = []
+          for req in required:
+              r = by_name.get(req)
+              if not r or r.get("status") != "completed" or r.get("conclusion") != "success":
+                  state = f"{r.get('status')}/{r.get('conclusion')}" if r else "missing"
+                  missing_or_failed.append(f"{req} ({state})")
+          if missing_or_failed:
+              print("::error::Pre-deploy gate blocked: " + ", ".join(missing_or_failed))
+              sys.exit(1)
+          print("All required CI, security, and staging checks passed for this SHA.")
+          PY
+
+  approval:
+    name: Manual approval gate (production)
+    needs: [pre-deploy-gate]
+    if: always() && inputs.environment == 'production' && (needs.pre-deploy-gate.result == 'success' || needs.pre-deploy-gate.result == 'skipped')
+    runs-on: ubuntu-latest
+    # Requires "production" GitHub Environment protection rules with Required reviewers.
+    # The production deploy job below will not start until approval is granted.
+    environment:
+      name: production
+    steps:
+      - name: Promotion approved
+        env:
+          PROMOTION_TAG: ${{ inputs.image_tag || 'rollback' }}
+          TRIGGERED_BY: ${{ github.actor }}
+        run: printf 'Production promotion approved for %s (triggered by %s)\n' "$PROMOTION_TAG" "$TRIGGERED_BY"
+
   deploy:
     name: ${{ inputs.action || 'deploy' }} ${{ inputs.environment }}
+    needs: [approval]
+    if: ${{ !cancelled() && (inputs.environment == 'staging' || needs.approval.result == 'success') }}
     runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.config.outputs.image_tag }}
     environment:
       name: ${{ inputs.environment }}
       url: ${{ steps.config.outputs.url }}
@@ -51,11 +124,13 @@ jobs:
       cancel-in-progress: false
     env:
       ACTION: ${{ inputs.action || 'deploy' }}
+      TARGET_ENV: ${{ inputs.environment }}
       IMAGE_TAG: ${{ inputs.image_tag }}
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/paynext' }}
       SSH_HOST: ${{ secrets.SSH_HOST || secrets.SERVER_IP }}
       SSH_USER: ${{ secrets.SSH_USER }}
       DOMAIN: ${{ secrets.DOMAIN }}
+      REPOSITORY_OWNER: ${{ github.repository_owner }}
     steps:
       - name: Check environment configuration
         id: config
@@ -67,20 +142,29 @@ jobs:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
           missing=()
-          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_PASSWORD DB_NAME JWT_SECRET; do
+          if [ "$TARGET_ENV" != "staging" ] && [ "$TARGET_ENV" != "production" ]; then
+            echo "::error::environment must be staging or production"
+            exit 1
+          fi
+          if [ "$TARGET_ENV" = "production" ]; then
+            required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_NAME)
+          else
+            required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_PASSWORD DB_NAME JWT_SECRET)
+          fi
+          for name in "${required_vars[@]}"; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             {
-              echo "### ${{ inputs.environment }} deploy skipped"
-              echo "The \`${{ inputs.environment }}\` GitHub Environment is missing: ${missing[*]}."
+              echo "### ${TARGET_ENV} deploy skipped"
+              echo "The \`${TARGET_ENV}\` GitHub Environment is missing: ${missing[*]}."
               echo "See docs/runbooks/deploy-staging.md for the one-time setup."
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning::${{ inputs.environment }} deploy skipped; missing environment secrets: ${missing[*]}"
+            echo "::warning::${TARGET_ENV} deploy skipped; missing environment secrets: ${missing[*]}"
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "${#JWT_SECRET}" -lt 32 ]; then
+          if [ "$TARGET_ENV" != "production" ] && [ "${#JWT_SECRET}" -lt 32 ]; then
             echo "::error::JWT_SECRET must be at least 32 characters"; exit 1
           fi
           if [ "$ACTION" = "deploy" ] && ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
@@ -88,8 +172,9 @@ jobs:
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "url=https://${DOMAIN}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: steps.config.outputs.ready == 'true'
 
       - name: Configure SSH
@@ -117,8 +202,8 @@ jobs:
             ServerAliveInterval 30
           CFG
 
-      - name: Write host environment file from secrets
-        if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy'
+      - name: Write host environment file from secrets (staging only)
+        if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy' && inputs.environment != 'production'
         env:
           WWW_DOMAIN: ${{ secrets.WWW_DOMAIN }}
           DB_HOST: ${{ secrets.DB_HOST }}
@@ -131,7 +216,7 @@ jobs:
           METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
         run: |
           umask 077
-          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          owner="$(echo "$REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           {
             echo "IMAGE_REGISTRY=ghcr.io/${owner}"
             echo "IMAGE_TAG=${IMAGE_TAG}"
@@ -154,31 +239,85 @@ jobs:
             echo "BACKUP_RETENTION_DAYS=7"
           } > host.env
 
+      - name: Write non-secret production runtime config
+        if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy' && inputs.environment == 'production'
+        env:
+          WWW_DOMAIN: ${{ secrets.WWW_DOMAIN }}
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_SSL: ${{ secrets.DB_SSL }}
+          DB_USER: ${{ secrets.DB_USER }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          ALLOWED_ORIGINS: ${{ secrets.ALLOWED_ORIGINS }}
+          SECRET_MANAGER_PROVIDER: ${{ vars.SECRET_MANAGER_PROVIDER || 'aws' }}
+          SECRET_ID: ${{ vars.SECRET_ID || 'paynext/production/app' }}
+        run: |
+          umask 077
+          owner="$(echo "$REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          {
+            echo "IMAGE_REGISTRY=ghcr.io/${owner}"
+            echo "IMAGE_TAG=${IMAGE_TAG}"
+            echo "NODE_ENV=production"
+            echo "PORT=3000"
+            echo "LOG_LEVEL=info"
+            echo "DOMAIN=${DOMAIN}"
+            echo "WWW_DOMAIN=${WWW_DOMAIN}"
+            echo "ALLOWED_ORIGINS=${ALLOWED_ORIGINS}"
+            echo "DB_HOST=${DB_HOST:-db}"
+            echo "DB_PORT=5432"
+            echo "DB_USER=${DB_USER}"
+            echo "DB_NAME=${DB_NAME}"
+            echo "DB_SSL=${DB_SSL:-false}"
+            echo "COOKIE_SECURE=true"
+            echo "BACKUP_DIR=./backups"
+            echo "BACKUP_RETENTION_DAYS=7"
+            echo "SECRET_MANAGER_PROVIDER=${SECRET_MANAGER_PROVIDER}"
+            echo "SECRET_ID=${SECRET_ID}"
+          } > prod-config.env
+
       - name: Upload deploy bundle (no secrets, no source code)
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy'
         run: |
-          # Images are prebuilt; the host only needs the compose file, the
-          # templated Caddyfile and the ops scripts. .env travels separately.
-          tar -czf bundle.tgz docker-compose.yml Caddyfile ops
-          ssh target "mkdir -p '$DEPLOY_PATH'"
+          # Images are prebuilt; the host only needs the compose files, the
+          # templated Caddyfile and the ops scripts. Production never stores .env on disk.
+          tar -czf bundle.tgz docker-compose.yml docker-compose.blue-green.yml Caddyfile Caddyfile.template ops
+          ssh target "mkdir -p '$DEPLOY_PATH/.release'"
           scp -q bundle.tgz target:/tmp/paynext-bundle.tgz
-          scp -q host.env target:"$DEPLOY_PATH/.env.incoming"
-          ssh target "set -e; cd '$DEPLOY_PATH'; tar -xzf /tmp/paynext-bundle.tgz; rm -f /tmp/paynext-bundle.tgz; \
-            chmod 600 .env.incoming; mv .env.incoming .env; chmod +x ops/*/*.sh"
-          rm -f host.env bundle.tgz
+          ssh target "set -e; cd '$DEPLOY_PATH'; tar -xzf /tmp/paynext-bundle.tgz; rm -f /tmp/paynext-bundle.tgz; chmod +x ops/*/*.sh"
+          if [ "$TARGET_ENV" = "production" ]; then
+            scp -q prod-config.env target:"$DEPLOY_PATH/.release/config.env.incoming"
+            ssh target "set -e; cd '$DEPLOY_PATH'; rm -f .env; chmod 600 .release/config.env.incoming; mv .release/config.env.incoming .release/config.env"
+            rm -f prod-config.env
+          else
+            scp -q host.env target:"$DEPLOY_PATH/.env.incoming"
+            ssh target "set -e; cd '$DEPLOY_PATH'; chmod 600 .env.incoming; mv .env.incoming .env"
+            rm -f host.env
+          fi
+          rm -f bundle.tgz
 
       - name: Deploy ${{ inputs.image_tag }}
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | ssh target "docker login ghcr.io -u '${{ github.actor }}' --password-stdin >/dev/null"
+          printf '%s\n' "$GH_TOKEN" | ssh target "docker login ghcr.io -u '$GH_ACTOR' --password-stdin >/dev/null"
+          strategy="rolling"
+          defer_drain="false"
+          if [ "$TARGET_ENV" = "production" ]; then
+            strategy="blue-green"
+            defer_drain="true"
+          fi
           status=0
-          ssh target "cd '$DEPLOY_PATH' && ./ops/deploy/deploy.sh deploy '$IMAGE_TAG'" || status=$?
+          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' DEFER_DRAIN='$defer_drain' ./ops/deploy/deploy.sh deploy '$IMAGE_TAG'" || status=$?
           ssh target "docker logout ghcr.io >/dev/null" || true
           exit "$status"
 
       - name: Roll back to the previous release
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'rollback'
-        run: ssh target "cd '$DEPLOY_PATH' && ./ops/deploy/deploy.sh rollback ${IMAGE_TAG:+'$IMAGE_TAG'}"
+        run: |
+          strategy="rolling"
+          [ "$TARGET_ENV" = "production" ] && strategy="blue-green"
+          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh rollback ${IMAGE_TAG:+'$IMAGE_TAG'}"
 
       - name: Smoke tests
         id: smoke
@@ -201,18 +340,24 @@ jobs:
           curl -fsS "https://${DOMAIN}/api/v1/health" | grep -q '"database":"ok"' \
             || { echo "::error::API reports the database as unavailable"; exit 1; }
 
+      - name: Drain and remove previous slot
+        if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy' && inputs.environment == 'production' && steps.smoke.outcome == 'success'
+        run: ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY=blue-green ./ops/deploy/deploy.sh drain"
+
       - name: Automatic rollback after failed smoke tests
         if: failure() && steps.smoke.conclusion == 'failure' && env.ACTION == 'deploy'
         run: |
           echo "::error::Smoke tests failed for ${IMAGE_TAG}; rolling back to the previous release"
-          ssh target "cd '$DEPLOY_PATH' && ./ops/deploy/deploy.sh rollback"
+          strategy="rolling"
+          [ "$TARGET_ENV" = "production" ] && strategy="blue-green"
+          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh rollback"
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "https://${DOMAIN}/api/v1/health"
 
       - name: Summary
         if: always() && steps.config.outputs.ready == 'true'
         run: |
           {
-            echo "### ${ACTION} ${{ inputs.environment }}"
+            echo "### ${ACTION} ${TARGET_ENV}"
             echo "- Release: \`${IMAGE_TAG:-previous}\`"
             echo "- URL: https://${DOMAIN}"
             echo "- Smoke tests: ${{ steps.smoke.conclusion }}"

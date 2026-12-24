@@ -9,7 +9,7 @@ const audit = require('../models/auditModel');
 const merchantModel = require('../models/merchantModel');
 const paymentRequestModel = require('../models/paymentRequestModel');
 const walletModel = require('../models/walletModel');
-const { moneyMovementsTotal } = require('../observability/metrics');
+const { recordMovement } = require('../observability/metrics');
 const {
   ApiError,
   withTransaction,
@@ -20,12 +20,9 @@ const {
   credit,
   debit,
   logTx,
+  appendLedgerEntries,
   gatewayLog,
 } = require('./moneyService');
-
-function recordMetric(type) {
-  moneyMovementsTotal.inc({ type });
-}
 
 async function gatewayMovement(type, { walletId, userId, amount, provider = 'mock', description, auditContext }) {
   const value = normalizeAmount(amount);
@@ -52,6 +49,20 @@ async function gatewayMovement(type, { walletId, userId, amount, provider = 'moc
       referenceId: gateway.id,
       description: description || `${type === 'top_up' ? 'Top-up' : 'Withdrawal'} via ${provider}`,
     });
+    await appendLedgerEntries(client, transaction.id, wallet.currency, [
+      {
+        accountType: 'wallet',
+        accountId: wallet.id,
+        direction: type === 'top_up' ? 'debit' : 'credit',
+        amount: value,
+      },
+      {
+        accountType: 'system',
+        accountId: 'payment-provider-clearing',
+        direction: type === 'top_up' ? 'credit' : 'debit',
+        amount: value,
+      },
+    ]);
     await audit.log({
       ...auditContext,
       action: type === 'top_up' ? 'wallet_top_up' : 'wallet_withdraw',
@@ -62,7 +73,7 @@ async function gatewayMovement(type, { walletId, userId, amount, provider = 'moc
 
     return { newBalance: balance, currency: wallet.currency, transaction, gateway };
   });
-  recordMetric(type);
+  recordMovement(type, type === 'top_up' ? '/wallets/:id/top-up' : '/wallets/:id/withdraw', result.transaction);
   return result;
 }
 
@@ -108,6 +119,10 @@ async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, au
       referenceId: transferRow.id,
       description: note || `Received from ${from.wallet_number}`,
     });
+    await appendLedgerEntries(client, transferRow.id, from.currency, [
+      { accountType: 'wallet', accountId: from.id, direction: 'credit', amount: value },
+      { accountType: 'wallet', accountId: to.id, direction: 'debit', amount: value },
+    ]);
     await audit.log({
       ...auditContext,
       action: 'wallet_transfer',
@@ -119,25 +134,25 @@ async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, au
     // The receiver's balance is private to the receiver.
     return { transfer: transferRow, fromBalance };
   });
-  recordMetric('transfer');
+  recordMovement('transfer', '/transfers', result.transfer);
   return result;
 }
 
-async function resolvePayerWallet(client, userId, walletId) {
+async function resolvePayerWallet(client, userId, walletId, walletNumber) {
   if (walletId) return lockWallet(client, walletId);
-  const wallets = await walletModel.listByUser(userId, client);
-  const primary = wallets.find((w) => w.status === 'active') || wallets[0];
-  return primary ? lockWallet(client, primary.id) : undefined;
+  if (!walletNumber) throw new ApiError('fromWalletId or walletNumber is required', 400);
+  const wallet = await walletModel.findByNumber(walletNumber, client);
+  return wallet ? lockWallet(client, wallet.id) : undefined;
 }
 
-async function payMerchant({ merchantId, amount, fromWalletId, userId, auditContext }) {
+async function payMerchant({ merchantId, amount, fromWalletId, walletNumber, userId, auditContext }) {
   const value = normalizeAmount(amount);
   const result = await withTransaction(async (client) => {
     const merchant = await merchantModel.findById(merchantId, { db: client });
     if (!merchant || merchant.status === 'deleted') throw new ApiError('Merchant not found', 404);
     if (merchant.status !== 'active') throw new ApiError('Merchant is not accepting payments', 409);
 
-    const wallet = assertUsableWallet(await resolvePayerWallet(client, userId, fromWalletId), { userId });
+    const wallet = assertUsableWallet(await resolvePayerWallet(client, userId, fromWalletId, walletNumber), { userId });
     const newBalance = await debit(client, wallet.id, value);
     if (newBalance === undefined) throw new ApiError('Insufficient balance to pay merchant', 400);
 
@@ -147,7 +162,7 @@ async function payMerchant({ merchantId, amount, fromWalletId, userId, auditCont
       amount: value,
       currency: wallet.currency,
     });
-    await logTx(client, {
+    const transaction = await logTx(client, {
       walletId: wallet.id,
       type: 'merchant_payment',
       amount: value,
@@ -155,6 +170,10 @@ async function payMerchant({ merchantId, amount, fromWalletId, userId, auditCont
       referenceId: paymentLog.id,
       description: `Payment to ${merchant.name}`,
     });
+    await appendLedgerEntries(client, paymentLog.id, wallet.currency, [
+      { accountType: 'wallet', accountId: wallet.id, direction: 'credit', amount: value },
+      { accountType: 'merchant', accountId: merchant.id, direction: 'debit', amount: value },
+    ]);
     await audit.log({
       ...auditContext,
       action: 'merchant_payment',
@@ -165,7 +184,7 @@ async function payMerchant({ merchantId, amount, fromWalletId, userId, auditCont
 
     return { paymentLog, newBalance };
   });
-  recordMetric('merchant_payment');
+  recordMovement('merchant_payment', '/merchants/pay', result.paymentLog);
   return result;
 }
 
@@ -202,6 +221,10 @@ async function approvePaymentRequest({ requestId, fromWalletId, user, auditConte
       referenceId: request.id,
       description: request.note || `Request paid by ${payerWallet.wallet_number}`,
     });
+    await appendLedgerEntries(client, request.id, request.currency, [
+      { accountType: 'wallet', accountId: payerWallet.id, direction: 'credit', amount },
+      { accountType: 'wallet', accountId: requesterWallet.id, direction: 'debit', amount },
+    ]);
     const paid = await paymentRequestModel.markPaid(client, request.id, payerWallet.id);
     await audit.log({
       ...auditContext,
@@ -213,7 +236,7 @@ async function approvePaymentRequest({ requestId, fromWalletId, user, auditConte
 
     return { paymentRequest: paid, newBalance: payerBalance };
   });
-  recordMetric('payment_request');
+  recordMovement('payment_request', '/payment-requests/:id/approve', result.paymentRequest);
   return result;
 }
 
@@ -235,6 +258,20 @@ async function adminAdjust({ walletId, direction, amount, reason, auditContext }
       balanceAfter: balance,
       description: `Admin adjustment: ${reason}`,
     });
+    await appendLedgerEntries(client, transaction.id, wallet.currency, [
+      {
+        accountType: 'wallet',
+        accountId: wallet.id,
+        direction: direction === 'credit' ? 'debit' : 'credit',
+        amount: value,
+      },
+      {
+        accountType: 'system',
+        accountId: 'admin-adjustment-clearing',
+        direction: direction === 'credit' ? 'credit' : 'debit',
+        amount: value,
+      },
+    ]);
     await audit.log({
       ...auditContext,
       action: 'admin_adjustment',
@@ -244,7 +281,7 @@ async function adminAdjust({ walletId, direction, amount, reason, auditContext }
     }, client);
     return { newBalance: balance, transaction };
   });
-  recordMetric(`adjustment_${direction}`);
+  recordMovement(`adjustment_${direction}`, '/admin/wallets/:id/adjustments', result.transaction);
   return result;
 }
 

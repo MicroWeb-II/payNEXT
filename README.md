@@ -25,7 +25,7 @@ The application runs as a Docker-based multi-container system.
 ## ✨ Features
 
 - 💳 **Wallets**: one wallet per currency (USD, BDT), top-up, withdrawal, peer-to-peer transfers and merchant payments.
-- 🧾 **Ledger**: every movement writes an immutable ledger row with the resulting balance; amounts use exact `NUMERIC` arithmetic.
+- 🧾 **Ledger**: every money movement posts balanced debit/credit entries to an append-only ledger; wallet transaction history retains resulting balances and uses exact `NUMERIC` arithmetic.
 - 🤝 **Payment requests**: request money from another user, who can approve or decline.
 - 🔐 **Sessions**: 15-minute access tokens plus rotating, revocable refresh tokens in an httpOnly cookie.
 - 🛡️ **Admin tools**: role changes, wallet freeze and unfreeze, balance adjustments with a reason, and an append-only audit log.
@@ -111,6 +111,14 @@ All endpoints are under `/api/v1`. Responses are `{ "success": true, "data": ...
 Login and register return `{ user, token, tokenType, expiresIn }` and set the refresh cookie. Send the token as `Authorization: Bearer <token>`. Amounts are decimal strings with at most two decimals, for example `"25.50"`.
 
 Money-moving `POST`s (top-up, withdraw, transfers, merchant payments, approving a request, admin adjustments) require an `Idempotency-Key` header (8 to 255 printable characters). Replaying the same key with the same body returns the original response; a different body returns `409`.
+
+The `ledger_entries` table is append-only. Migration 009 seeds every pre-existing wallet's verified opening balance against the `opening-balance-equity` system account, subtracting any wallet ledger activity already posted; it aborts rather than seed if currencies differ or existing ledger flows exceed a wallet balance. Fresh wallets start at zero. Every posting is grouped by its business transaction ID and currency, and a deferred database constraint rejects transactions without at least two entries or with unequal total debits and credits. Wallet movements are paired with another wallet, a merchant account, or a named system clearing account.
+
+The database uniquely scopes idempotency keys to a user and endpoint, validates the stored SHA-256 payload hash, and prevents changing that hash after a key is claimed. Expired keys are reclaimed by deleting the expired claim and inserting a new one.
+
+Run `cd server && npm run reconcile:ledger` on a schedule (for example, hourly via cron) using the API's database environment. It checks each wallet balance against that wallet's net ledger flow, logs an ERROR and exits non-zero on any difference (including orphaned wallet ledger accounts); route those error logs or failed job runs to the operations alert channel.
+
+Future payment integrations implement `topUp({ amount, currency, idempotencyKey, metadata })` and `withdraw(...)`, returning a normalized `{ providerTransactionId }` result. Wrap the adapter with `protectPaymentProvider` from `server/src/services/paymentProviders/protectedPaymentProvider.js`; the shared `CircuitBreaker` opens after consecutive classified provider failures, admits one half-open probe after its reset timeout, and rethrows original provider errors. Supply `shouldTrip(error)` to avoid counting business declines as provider outages. No Stripe/PayPal adapter is enabled; breaker state is process-local, so each API replica has its own breaker.
 
 ## 🔄 Branches and delivery
 
