@@ -18,6 +18,10 @@ on:
       image_tag:
         type: string
         required: true
+    secrets:
+      GITHUB_TOKEN:
+        description: Token used to authenticate to GitHub Container Registry
+        required: true
     outputs:
       image_tag:
         description: Verified image tag deployed to the target environment
@@ -53,13 +57,14 @@ jobs:
       - name: Verify commit passed CI tests, security scan, and staging
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           IMAGE_TAG: ${{ inputs.image_tag }}
         run: |
           if ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::image_tag must be a full 40-character Git SHA (got '$IMAGE_TAG')"
             exit 1
           fi
-          gh api "repos/${{ github.repository }}/commits/${IMAGE_TAG}/check-runs" --paginate \
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${IMAGE_TAG}/check-runs" --paginate \
             | python3 - <<'PY'
           import json, sys
           data = json.load(sys.stdin)
@@ -96,7 +101,10 @@ jobs:
       name: production
     steps:
       - name: Promotion approved
-        run: echo "Production promotion approved for ${{ inputs.image_tag || 'rollback' }} (triggered by ${{ github.actor }})"
+        env:
+          PROMOTION_TAG: ${{ inputs.image_tag || 'rollback' }}
+          TRIGGERED_BY: ${{ github.actor }}
+        run: printf 'Production promotion approved for %s (triggered by %s)\n' "$PROMOTION_TAG" "$TRIGGERED_BY"
 
   deploy:
     name: ${{ inputs.action || 'deploy' }} ${{ inputs.environment }}
@@ -113,11 +121,13 @@ jobs:
       cancel-in-progress: false
     env:
       ACTION: ${{ inputs.action || 'deploy' }}
+      TARGET_ENV: ${{ inputs.environment }}
       IMAGE_TAG: ${{ inputs.image_tag }}
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/paynext' }}
       SSH_HOST: ${{ secrets.SSH_HOST || secrets.SERVER_IP }}
       SSH_USER: ${{ secrets.SSH_USER }}
       DOMAIN: ${{ secrets.DOMAIN }}
+      REPOSITORY_OWNER: ${{ github.repository_owner }}
     steps:
       - name: Check environment configuration
         id: config
@@ -129,7 +139,11 @@ jobs:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
           missing=()
-          if [ "${{ inputs.environment }}" = "production" ]; then
+          if [ "$TARGET_ENV" != "staging" ] && [ "$TARGET_ENV" != "production" ]; then
+            echo "::error::environment must be staging or production"
+            exit 1
+          fi
+          if [ "$TARGET_ENV" = "production" ]; then
             required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_NAME)
           else
             required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_PASSWORD DB_NAME JWT_SECRET)
@@ -139,15 +153,15 @@ jobs:
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             {
-              echo "### ${{ inputs.environment }} deploy skipped"
-              echo "The \`${{ inputs.environment }}\` GitHub Environment is missing: ${missing[*]}."
+              echo "### ${TARGET_ENV} deploy skipped"
+              echo "The \`${TARGET_ENV}\` GitHub Environment is missing: ${missing[*]}."
               echo "See docs/runbooks/deploy-staging.md for the one-time setup."
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning::${{ inputs.environment }} deploy skipped; missing environment secrets: ${missing[*]}"
+            echo "::warning::${TARGET_ENV} deploy skipped; missing environment secrets: ${missing[*]}"
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "${{ inputs.environment }}" != "production" ] && [ "${#JWT_SECRET}" -lt 32 ]; then
+          if [ "$TARGET_ENV" != "production" ] && [ "${#JWT_SECRET}" -lt 32 ]; then
             echo "::error::JWT_SECRET must be at least 32 characters"; exit 1
           fi
           if [ "$ACTION" = "deploy" ] && ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
@@ -157,7 +171,7 @@ jobs:
           echo "url=https://${DOMAIN}" >> "$GITHUB_OUTPUT"
           echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: steps.config.outputs.ready == 'true'
 
       - name: Configure SSH
@@ -199,7 +213,7 @@ jobs:
           METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
         run: |
           umask 077
-          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          owner="$(echo "$REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           {
             echo "IMAGE_REGISTRY=ghcr.io/${owner}"
             echo "IMAGE_TAG=${IMAGE_TAG}"
@@ -235,7 +249,7 @@ jobs:
           SECRET_ID: ${{ vars.SECRET_ID || 'paynext/production/app' }}
         run: |
           umask 077
-          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          owner="$(echo "$REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           {
             echo "IMAGE_REGISTRY=ghcr.io/${owner}"
             echo "IMAGE_TAG=${IMAGE_TAG}"
@@ -266,7 +280,7 @@ jobs:
           ssh target "mkdir -p '$DEPLOY_PATH/.release'"
           scp -q bundle.tgz target:/tmp/paynext-bundle.tgz
           ssh target "set -e; cd '$DEPLOY_PATH'; tar -xzf /tmp/paynext-bundle.tgz; rm -f /tmp/paynext-bundle.tgz; chmod +x ops/*/*.sh"
-          if [ "${{ inputs.environment }}" = "production" ]; then
+          if [ "$TARGET_ENV" = "production" ]; then
             scp -q prod-config.env target:"$DEPLOY_PATH/.release/config.env.incoming"
             ssh target "set -e; cd '$DEPLOY_PATH'; rm -f .env; chmod 600 .release/config.env.incoming; mv .release/config.env.incoming .release/config.env"
             rm -f prod-config.env
@@ -279,11 +293,14 @@ jobs:
 
       - name: Deploy ${{ inputs.image_tag }}
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'deploy'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | ssh target "docker login ghcr.io -u '${{ github.actor }}' --password-stdin >/dev/null"
+          printf '%s\n' "$GH_TOKEN" | ssh target "docker login ghcr.io -u '$GH_ACTOR' --password-stdin >/dev/null"
           strategy="rolling"
           defer_drain="false"
-          if [ "${{ inputs.environment }}" = "production" ]; then
+          if [ "$TARGET_ENV" = "production" ]; then
             strategy="blue-green"
             defer_drain="true"
           fi
@@ -296,7 +313,7 @@ jobs:
         if: steps.config.outputs.ready == 'true' && env.ACTION == 'rollback'
         run: |
           strategy="rolling"
-          [ "${{ inputs.environment }}" = "production" ] && strategy="blue-green"
+          [ "$TARGET_ENV" = "production" ] && strategy="blue-green"
           ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh rollback ${IMAGE_TAG:+'$IMAGE_TAG'}"
 
       - name: Smoke tests
@@ -329,7 +346,7 @@ jobs:
         run: |
           echo "::error::Smoke tests failed for ${IMAGE_TAG}; rolling back to the previous release"
           strategy="rolling"
-          [ "${{ inputs.environment }}" = "production" ] && strategy="blue-green"
+          [ "$TARGET_ENV" = "production" ] && strategy="blue-green"
           ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh rollback"
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "https://${DOMAIN}/api/v1/health"
 
@@ -337,7 +354,7 @@ jobs:
         if: always() && steps.config.outputs.ready == 'true'
         run: |
           {
-            echo "### ${ACTION} ${{ inputs.environment }}"
+            echo "### ${ACTION} ${TARGET_ENV}"
             echo "- Release: \`${IMAGE_TAG:-previous}\`"
             echo "- URL: https://${DOMAIN}"
             echo "- Smoke tests: ${{ steps.smoke.conclusion }}"
