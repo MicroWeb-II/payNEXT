@@ -159,9 +159,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: npm audit (production dependencies, fail on high/critical)
+      - name: npm audit (server dependency tree, fail on high/critical)
         working-directory: server
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --audit-level=high
+      - name: npm audit (web dependency tree, fail on high/critical)
+        working-directory: web
+        run: npm audit --audit-level=high
 
   images:
     name: Build and scan ${{ matrix.component }} image
