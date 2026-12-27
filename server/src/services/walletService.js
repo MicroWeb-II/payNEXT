@@ -10,6 +10,7 @@ const merchantModel = require('../models/merchantModel');
 const paymentRequestModel = require('../models/paymentRequestModel');
 const walletModel = require('../models/walletModel');
 const { recordMovement } = require('../observability/metrics');
+const idempotencyStore = require('./idempotencyStore');
 const {
   ApiError,
   withTransaction,
@@ -80,7 +81,7 @@ async function gatewayMovement(type, { walletId, userId, amount, provider = 'moc
 const topUp = (params) => gatewayMovement('top_up', params);
 const withdraw = (params) => gatewayMovement('withdrawal', params);
 
-async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, auditContext }) {
+async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, auditContext, idempotencyClaim }) {
   const value = normalizeAmount(amount);
   const result = await withTransaction(async (client) => {
     const target = await walletModel.findByNumber(toWalletNumber, client);
@@ -131,8 +132,18 @@ async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, au
       metadata: { amount: value, currency: from.currency, fromWalletId: from.id, toWalletId: to.id },
     }, client);
 
+    const idempotencyResponse = {
+      success: true,
+      message: 'Transfer successful',
+      data: { transfer: transferRow, fromBalance },
+    };
+    if (idempotencyClaim) {
+      const stored = await idempotencyStore.completeInTransaction(client, idempotencyClaim, 201, idempotencyResponse);
+      if (!stored) throw new ApiError('This transfer claim was recovered by another request; retry with the same key', 409);
+    }
+
     // The receiver's balance is private to the receiver.
-    return { transfer: transferRow, fromBalance };
+    return { transfer: transferRow, fromBalance, idempotencyResponse: idempotencyClaim ? idempotencyResponse : undefined };
   });
   recordMovement('transfer', '/transfers', result.transfer);
   return result;

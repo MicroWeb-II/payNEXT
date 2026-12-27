@@ -1,6 +1,7 @@
 const { api, register, topUp, balance } = require('../helpers/api');
 const { pool, resetDatabase } = require('../helpers/db');
 const { resetAll } = require('../../src/middleware/rateLimiter');
+const idempotencyStore = require('../../src/services/idempotencyStore');
 
 beforeEach(async () => {
   await resetDatabase();
@@ -42,6 +43,38 @@ test('concurrent requests with one key move money once', async () => {
   expect(results.filter((r) => r.status === 201).length).toBeGreaterThanOrEqual(1);
   expect(results.every((r) => [201, 409].includes(r.status))).toBe(true);
   expect(await balance(user)).toBe('1.00');
+});
+
+test('a stale uncommitted transfer claim can be retried and replayed once', async () => {
+  const sender = await register();
+  const recipient = await register();
+  await topUp(sender, '10.00');
+  const key = 'recovered-transfer-01';
+  const body = {
+    fromWalletId: sender.wallet.id,
+    toWalletNumber: recipient.wallet.wallet_number,
+    amount: '4.00',
+  };
+  const endpoint = '/api/v1/transfers/';
+  const requestHash = idempotencyStore.createRequestHash({
+    method: 'POST',
+    originalUrl: endpoint,
+    body,
+  });
+  await pool.query(
+    `INSERT INTO idempotency_keys (idempotency_key, user_id, endpoint, request_hash, updated_at)
+     VALUES ($1, $2, $3, $4, NOW() - INTERVAL '1 minute')`,
+    [key, sender.user.id, endpoint, requestHash],
+  );
+
+  const send = () => api('post', endpoint).set(sender.auth).set('Idempotency-Key', key).send(body);
+  const first = await send();
+  const replay = await send();
+  expect(first.status).toBe(201);
+  expect(replay.status).toBe(201);
+  expect(replay.headers['idempotent-replayed']).toBe('true');
+  expect(replay.body).toEqual(first.body);
+  expect(await balance(sender)).toBe('6.00');
 });
 
 test('keys are scoped per user and per endpoint', async () => {

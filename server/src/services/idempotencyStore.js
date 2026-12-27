@@ -11,6 +11,8 @@ const pool = require('../config/db');
 const config = require('../config/env');
 
 const TTL_MS = config.idempotency.ttlHours * 60 * 60 * 1000;
+const TRANSFER_PROCESSING_RECOVERY_MS = 5_000;
+const TRANSFER_ENDPOINT = '/api/v1/transfers/';
 
 function stableStringify(value) {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
@@ -46,13 +48,15 @@ async function begin(userId, key, endpoint, requestHash) {
     `INSERT INTO idempotency_keys (idempotency_key, user_id, endpoint, request_hash)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (idempotency_key, user_id, endpoint) DO NOTHING
-     RETURNING id`,
+     RETURNING id, processing_token`,
     [key, userId, endpoint, requestHash],
   );
-  if (inserted.rowCount) return { state: 'new' };
+  if (inserted.rowCount) {
+    return { state: 'new', id: inserted.rows[0].id, processingToken: inserted.rows[0].processing_token };
+  }
 
   const existing = await pool.query(
-    `SELECT request_hash, response_status, response_body, created_at
+    `SELECT id, request_hash, response_status, response_body, created_at, updated_at, processing_token
      FROM idempotency_keys
      WHERE user_id = $1 AND idempotency_key = $2 AND endpoint = $3`,
     [userId, key, endpoint],
@@ -74,32 +78,68 @@ async function begin(userId, key, endpoint, requestHash) {
       `INSERT INTO idempotency_keys (idempotency_key, user_id, endpoint, request_hash)
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (idempotency_key, user_id, endpoint) DO NOTHING
-       RETURNING id`,
+       RETURNING id, processing_token`,
       [key, userId, endpoint, requestHash],
     );
-    return reclaimed.rowCount ? { state: 'new' } : { state: 'processing' };
+    return reclaimed.rowCount
+      ? { state: 'new', id: reclaimed.rows[0].id, processingToken: reclaimed.rows[0].processing_token }
+      : { state: 'processing' };
   }
 
   if (String(record.request_hash).trim() !== requestHash) return { state: 'conflict' };
   if (record.response_status !== null && record.response_status !== undefined) {
     return { state: 'replay', status: record.response_status, body: record.response_body };
   }
+
+  if (endpoint === TRANSFER_ENDPOINT) {
+    const reclaimed = await pool.query(
+      `UPDATE idempotency_keys
+          SET processing_token = gen_random_uuid()
+        WHERE id = $1 AND processing_token = $2 AND response_status IS NULL
+          AND updated_at <= NOW() - ($3::int * INTERVAL '1 millisecond')
+      RETURNING id, processing_token`,
+      [record.id, record.processing_token, TRANSFER_PROCESSING_RECOVERY_MS],
+    );
+    if (reclaimed.rowCount) {
+      return {
+        state: 'new',
+        id: reclaimed.rows[0].id,
+        processingToken: reclaimed.rows[0].processing_token,
+      };
+    }
+    const ageMs = Date.now() - new Date(record.updated_at).getTime();
+    return {
+      state: 'processing',
+      retryAfter: Math.max(1, Math.ceil((TRANSFER_PROCESSING_RECOVERY_MS - ageMs) / 1000)),
+    };
+  }
+
   return { state: 'processing' };
 }
 
-async function complete(userId, key, endpoint, status, body) {
+async function complete(userId, key, endpoint, status, body, claim) {
   await pool.query(
-    `UPDATE idempotency_keys SET response_status = $4, response_body = $5
-     WHERE user_id = $1 AND idempotency_key = $2 AND endpoint = $3`,
-    [userId, key, endpoint, status, JSON.stringify(body)],
+    `UPDATE idempotency_keys SET response_status = $3, response_body = $4
+     WHERE id = $1 AND processing_token = $2 AND response_status IS NULL`,
+    [claim.id, claim.processingToken, status, JSON.stringify(body)],
   );
 }
 
+async function completeInTransaction(client, claim, status, body) {
+  const result = await client.query(
+    `UPDATE idempotency_keys SET response_status = $3, response_body = $4
+     WHERE id = $1 AND processing_token = $2 AND response_status IS NULL
+     RETURNING id`,
+    [claim.id, claim.processingToken, status, JSON.stringify(body)],
+  );
+  return result.rowCount === 1;
+}
+
 /** Release a claimed key so the client may retry (used after server errors). */
-async function remove(userId, key, endpoint) {
+async function remove(userId, key, endpoint, claim) {
   await pool.query(
-    'DELETE FROM idempotency_keys WHERE user_id = $1 AND idempotency_key = $2 AND endpoint = $3',
-    [userId, key, endpoint],
+    'DELETE FROM idempotency_keys WHERE id = $1 AND processing_token = $2 AND response_status IS NULL',
+    [claim.id, claim.processingToken],
   );
 }
 
@@ -118,6 +158,8 @@ module.exports = {
   isExpired,
   begin,
   complete,
+  completeInTransaction,
   remove,
   purgeExpired,
+  TRANSFER_PROCESSING_RECOVERY_MS,
 };
