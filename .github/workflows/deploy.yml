@@ -6,7 +6,7 @@ name: Deploy
 #
 # Each Environment holds its own secrets (see docs/runbooks/deploy-staging.md):
 #   SSH_HOST, SSH_USER, SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS (recommended),
-#   DOMAIN, DB_USER, DB_PASSWORD, DB_NAME, JWT_SECRET
+#   DOMAIN, DB_USER, DB_PASSWORD, DB_NAME, JWT_SECRET, PAYER_EMAIL_KEY
 #   optional: WWW_DOMAIN, DB_HOST, DB_SSL, ALLOWED_ORIGINS, METRICS_TOKEN
 # and optionally the variable DEPLOY_PATH (default /opt/paynext).
 on:
@@ -46,9 +46,27 @@ permissions:
   deployments: read
 
 jobs:
+  reviewers:
+    name: Check production reviewer protection
+    if: inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Require a configured production reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count="$(gh api "repos/$GITHUB_REPOSITORY/environments/production" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')"
+          if ! [[ "$count" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Configure required reviewers for the production environment."
+            exit 1
+          fi
+
   pre-deploy-gate:
     name: Pre-deploy gate (manual production promotion)
-    if: github.event_name == 'workflow_dispatch' && inputs.environment == 'production' && (inputs.action || 'deploy') == 'deploy'
+    if: inputs.environment == 'production' && (inputs.action || 'deploy') == 'deploy'
     runs-on: ubuntu-latest
     steps:
       - name: Verify commit passed CI tests, security scans, and staging deployment
@@ -76,6 +94,8 @@ jobs:
           with open(checks_path) as checks:
               runs = [json.loads(line) for line in checks]
           required = [
+              "Validate configuration",
+              "ZAP baseline / zap",
               "Unit and integration tests",
               "Browser smoke test",
               "Dependency audit",
@@ -113,8 +133,8 @@ jobs:
 
   approval:
     name: Manual approval gate (production)
-    needs: [pre-deploy-gate]
-    if: always() && inputs.environment == 'production' && (needs.pre-deploy-gate.result == 'success' || needs.pre-deploy-gate.result == 'skipped')
+    needs: [pre-deploy-gate, reviewers]
+    if: always() && needs.reviewers.result == 'success' && inputs.environment == 'production' && (needs.pre-deploy-gate.result == 'success' || inputs.action == 'rollback')
     runs-on: ubuntu-latest
     # Requires "production" GitHub Environment protection rules with Required reviewers.
     # The production deploy job below will not start until approval is granted.
@@ -158,34 +178,42 @@ jobs:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           DB_NAME: ${{ secrets.DB_NAME }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          PAYER_EMAIL_KEY: ${{ secrets.PAYER_EMAIL_KEY }}
         run: |
           missing=()
           if [ "$TARGET_ENV" != "staging" ] && [ "$TARGET_ENV" != "production" ]; then
             echo "::error::environment must be staging or production"
             exit 1
           fi
+          if [ "$ACTION" = "rollback" ] && [ -n "$IMAGE_TAG" ] && [ "$TARGET_ENV" = "production" ]; then
+            echo "::error::Production rollback uses the previous verified release. Leave image_tag empty."
+            exit 1
+          fi
           if [ "$TARGET_ENV" = "production" ]; then
             required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_NAME)
           else
-            required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_PASSWORD DB_NAME JWT_SECRET)
+            required_vars=(SSH_HOST SSH_USER SSH_PRIVATE_KEY DOMAIN DB_USER DB_PASSWORD DB_NAME JWT_SECRET PAYER_EMAIL_KEY)
           fi
           for name in "${required_vars[@]}"; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             {
-              echo "### ${TARGET_ENV} deploy skipped"
+              echo "### ${TARGET_ENV} deployment blocked"
               echo "The \`${TARGET_ENV}\` GitHub Environment is missing: ${missing[*]}."
               echo "See docs/runbooks/deploy-staging.md for the one-time setup."
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning::${TARGET_ENV} deploy skipped; missing environment secrets: ${missing[*]}"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::Missing environment secrets: ${missing[*]}"
+            exit 1
+          fi
+          if [ "$TARGET_ENV" = "staging" ] && ! [[ "$PAYER_EMAIL_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::PAYER_EMAIL_KEY must contain 64 hexadecimal characters"
+            exit 1
           fi
           if [ "$TARGET_ENV" != "production" ] && [ "${#JWT_SECRET}" -lt 32 ]; then
             echo "::error::JWT_SECRET must be at least 32 characters"; exit 1
           fi
-          if [ "$ACTION" = "deploy" ] && ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+          if [[ "$ACTION" == "deploy" || -n "$IMAGE_TAG" ]] && ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::image_tag must be a full 40-character Git SHA (got '$IMAGE_TAG')"; exit 1
           fi
           {
@@ -232,6 +260,7 @@ jobs:
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           DB_NAME: ${{ secrets.DB_NAME }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          PAYER_EMAIL_KEY: ${{ secrets.PAYER_EMAIL_KEY }}
           ALLOWED_ORIGINS: ${{ secrets.ALLOWED_ORIGINS }}
           METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
         run: |
@@ -255,6 +284,7 @@ jobs:
             echo "DB_NAME=${DB_NAME}"
             echo "DB_SSL=${DB_SSL:-false}"
             echo "JWT_SECRET=${JWT_SECRET}"
+            echo "PAYER_EMAIL_KEY=${PAYER_EMAIL_KEY}"
             echo "COOKIE_SECURE=true"
             echo "METRICS_TOKEN=${METRICS_TOKEN}"
             echo "BACKUP_DIR=./backups"
@@ -301,7 +331,7 @@ jobs:
         run: |
           # Images are prebuilt; the host only needs the compose files, the
           # templated Caddyfile and the ops scripts. Production never stores .env on disk.
-          tar -czf bundle.tgz docker-compose.yml docker-compose.blue-green.yml Caddyfile Caddyfile.template ops
+          tar --exclude=ops/caddy/upstreams -czf bundle.tgz docker-compose.yml docker-compose.blue-green.yml docker-compose.monitoring.yml docker-compose.alerts.yml Caddyfile.template ops tests/chaos
           ssh target "mkdir -p '$DEPLOY_PATH/.release'"
           scp -q bundle.tgz target:/tmp/paynext-bundle.tgz
           ssh target "set -e; cd '$DEPLOY_PATH'; tar -xzf /tmp/paynext-bundle.tgz; rm -f /tmp/paynext-bundle.tgz; chmod +x ops/*/*.sh"
@@ -384,7 +414,9 @@ jobs:
             echo "- URL: https://${DOMAIN}"
             echo "- Smoke tests: ${{ steps.smoke.conclusion }}"
           } >> "$GITHUB_STEP_SUMMARY"
-          ssh target "cd '$DEPLOY_PATH' && ./ops/deploy/deploy.sh status" >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+          strategy="rolling"
+          [ "$TARGET_ENV" = "production" ] && strategy="blue-green"
+          ssh target "cd '$DEPLOY_PATH' && DEPLOY_STRATEGY='$strategy' ./ops/deploy/deploy.sh status" >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
 
       - name: Remove SSH key
         if: always()

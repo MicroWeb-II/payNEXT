@@ -66,6 +66,6 @@ PY
 )
 unset SECRET_JSON
 
-for req in DB_PASSWORD JWT_SECRET; do
+for req in DB_PASSWORD JWT_SECRET PAYER_EMAIL_KEY; do
   [[ -n "${!req:-}" ]] || { echo "[secrets] ERROR: required secret '$req' missing from '$SECRET_ID'" >&2; return 1; }
 done

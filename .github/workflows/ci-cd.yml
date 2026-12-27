@@ -66,11 +66,14 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
-          docker compose -f docker-compose.blue-green.yml --profile blue --profile green config --quiet
+          PAYER_EMAIL_KEY="$(openssl rand -hex 32)" docker compose -f docker-compose.blue-green.yml --profile blue --profile green config --quiet
           rm .env
 
       - name: Shell scripts pass ShellCheck
         run: shellcheck -x ops/deploy/*.sh ops/secrets/*.sh ops/backup/*.sh ops/postgres/*.sh ops/caddy/*.sh tests/chaos/*.sh
+
+      - name: Test deployment routing and rollback
+        run: ./ops/deploy/test-rollback.sh
 
       - name: Prometheus alert rules and route selectors
         run: |
@@ -168,6 +171,8 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
+      - name: Generate temporary key for the test database
+        run: echo "PAYER_EMAIL_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Apply migrations
         run: npm run migrate
       - run: npx playwright install --with-deps chromium
@@ -297,15 +302,22 @@ jobs:
       packages: read
       checks: read
       deployments: read
+      actions: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
       image_tag: ${{ needs.images.outputs.tag }}
 
+  zap:
+    name: ZAP baseline
+    needs: deploy-staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/zap-baseline.yml
+
   pre-deploy-gate:
     name: Pre-deploy production gate
     runs-on: ubuntu-latest
-    needs: [validate, test, e2e, audit, images, deploy-staging]
+    needs: [validate, test, e2e, audit, images, deploy-staging, zap]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     outputs:
       image_tag: ${{ needs.deploy-staging.outputs.image_tag }}
@@ -324,6 +336,7 @@ jobs:
             "e2e:${{ needs.e2e.result }}" \
             "audit:${{ needs.audit.result }}" \
             "images-trivy:${{ needs.images.result }}" \
+            "zap:${{ needs.zap.result }}" \
             "deploy-staging:${{ needs.deploy-staging.result }}"; do
             name="${check%%:*}"
             result="${check#*:}"
