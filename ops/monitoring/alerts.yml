@@ -28,6 +28,10 @@ groups:
         expr: paynext_reconciliation_discrepancies > 0
         annotations:
           summary: Wallet balances differ from the ledger
+      - alert: ReconciliationMismatches
+        expr: paynext_reconciliation_mismatches > 0
+        annotations:
+          summary: Reconciliation detected ledger, balance, orphan, or duplicate idempotency mismatches
       - alert: ReadinessFailed
         expr: probe_success{job="readiness"} == 0 or up{job="readiness"} == 0
         annotations:

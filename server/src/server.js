@@ -21,10 +21,17 @@ async function housekeeping() {
   if (config.metrics.reconcile) {
     try {
       const { reconcileLedger } = require('./services/ledgerReconciliation');
-      const { discrepancies } = require('./observability/metrics');
-      const { discrepancy_count: count } = await reconcileLedger();
+      const { discrepancies, mismatches } = require('./observability/metrics');
+      const report = await reconcileLedger();
+      const count = report.discrepancy_count;
+      const totalMismatches =
+        count +
+        (report.negative_balance_count || 0) +
+        (report.orphan_ledger_count || 0) +
+        (report.duplicate_idempotency_count || 0);
       discrepancies.set(count);
-      if (count) logger.error({ count }, 'Ledger reconciliation discrepancy');
+      mismatches.set(totalMismatches);
+      if (totalMismatches) logger.error({ ...report, totalMismatches }, 'Ledger reconciliation discrepancy');
     } catch (err) {
       logger.error({ err }, 'Ledger reconciliation failed');
     }
