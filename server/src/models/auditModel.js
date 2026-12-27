@@ -1,5 +1,4 @@
 const pool = require('../config/db');
-const logger = require('../observability/logger');
 
 const INSERT_SQL = `
   INSERT INTO audit_log (actor_user_id, action, entity_type, entity_id, metadata, ip, user_agent, request_id)
@@ -33,18 +32,15 @@ function contextFrom(req) {
  *
  * Pass a transaction `client` for money movements: the entry is then written
  * atomically with the ledger change, and a failure rolls the movement back.
- * Without a client the write is best-effort and never breaks the request.
+ * Without a client the write is still required: callers must not report a
+ * completed action if its audit record could not be persisted.
  */
 async function log(entry, client) {
   if (client) {
     await client.query(INSERT_SQL, params(entry));
     return;
   }
-  try {
-    await pool.query(INSERT_SQL, params(entry));
-  } catch (error) {
-    logger.error({ err: error, action: entry.action }, 'Failed to write audit log entry');
-  }
+  await pool.query(INSERT_SQL, params(entry));
 }
 
 async function list({ limit, offset, action }) {

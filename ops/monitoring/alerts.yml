@@ -1,0 +1,43 @@
+groups:
+  - name: paynext
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(paynext_http_requests_total{route=~"/api/v1/.+",route!="/api/v1/health",status=~"5..|429|499"}[5m]))
+          / sum(rate(paynext_http_requests_total{route=~"/api/v1/.+",route!="/api/v1/health"}[5m])) > 0.005
+        for: 5m
+        annotations:
+          summary: API errors exceeded 0.5% for five minutes
+      - alert: HighWalletReadLatency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(paynext_http_request_duration_seconds_bucket{method="GET",route=~"/api/v1/(wallets/:id/(balance|transactions)|history/)"}[5m]))) > 0.3
+        for: 5m
+        annotations:
+          summary: Wallet read p95 exceeded 300 ms for five minutes
+      - alert: HighTransferLatency
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(paynext_http_request_duration_seconds_bucket{method="POST",route="/api/v1/transfers/"}[5m]))) > 0.5
+        for: 5m
+        annotations:
+          summary: Transfer p95 exceeded 500 ms for five minutes
+      - alert: PoolNearCapacity
+        expr: paynext_db_pool{state="active"} / ignoring(state) paynext_db_pool{state="max"} > 0.8
+        annotations:
+          summary: More than 80% of database connections are in use
+      - alert: LedgerDiscrepancy
+        expr: paynext_reconciliation_discrepancies > 0
+        annotations:
+          summary: Wallet balances differ from the ledger
+      - alert: ReconciliationMismatches
+        expr: paynext_reconciliation_mismatches > 0
+        annotations:
+          summary: Reconciliation detected ledger, balance, orphan, or duplicate idempotency mismatches
+      - alert: ReconciliationOverdue
+        expr: time() - paynext_reconciliation_last_success_timestamp_seconds > 3900
+        for: 5m
+        annotations:
+          summary: No clean reconciliation in the last 70 minutes
+      - alert: ReadinessFailed
+        expr: probe_success{job="readiness"} == 0 or up{job="readiness"} == 0
+        annotations:
+          summary: The API readiness check failed

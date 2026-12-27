@@ -3,6 +3,7 @@ const pool = require('../../src/config/db');
 const TABLES = [
   'audit_log',
   'refresh_tokens',
+  'ledger_entries',
   'idempotency_keys',
   'merchant_payments',
   'merchants',

@@ -16,7 +16,7 @@ const MERCHANT_STATUSES = ['active', 'suspended'];
 router.post(
   '/pay',
   ...moneyLimiter,
-  [v.uuidBody('merchantId'), v.uuidBody('fromWalletId', { optional: true }), v.amount('amount')],
+  [v.uuidBody('merchantId'), v.uuidBody('fromWalletId', { optional: true }), v.walletNumber('walletNumber').optional(), v.amount('amount')],
   validate,
   idempotency,
   merchantController.payMerchant,

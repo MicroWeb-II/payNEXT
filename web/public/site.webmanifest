@@ -1,0 +1,21 @@
+{
+  "name": "payNEXT",
+  "short_name": "payNEXT",
+  "description": "Fast, transparent digital wallet. Free to send, 0.5% to receive, no monthly fee.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#3B5BDB",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

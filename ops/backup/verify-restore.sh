@@ -33,10 +33,20 @@ trap cleanup EXIT
 
 echo "Starting scratch PostgreSQL container $name"
 docker run -d --name "$name" -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=restore_check postgres:16-alpine >/dev/null
+# The temporary server used by the image during initialization only listens on a socket.
+ready=0
 for _ in $(seq 1 60); do
-  docker exec "$name" pg_isready -U postgres -d restore_check >/dev/null 2>&1 && break
+  if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d restore_check >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
   sleep 1
 done
+if [[ "$ready" != "1" ]]; then
+  echo "Scratch PostgreSQL did not become ready within 60 seconds." >&2
+  docker logs --tail 50 "$name" >&2 || true
+  exit 1
+fi
 
 echo "Restoring $(basename "$dump")"
 docker exec -i "$name" pg_restore --no-owner --exit-on-error -U postgres -d restore_check < "$dump"
@@ -60,6 +70,30 @@ mismatches="$(psql_check "
   WHERE last.balance_after <> w.balance")"
 if [[ "$mismatches" != "0" ]]; then
   echo "ledger mismatch in $mismatches wallet(s)" >&2
+  exit 1
+fi
+
+echo "Checking wallet balances against double-entry ledger"
+discrepancies="$(psql_check "
+  WITH wallet_ledger AS (
+    SELECT account_id, currency,
+           SUM(CASE WHEN direction = 'debit' THEN amount ELSE -amount END) AS net_flow
+      FROM ledger_entries
+     WHERE account_type = 'wallet'
+     GROUP BY account_id, currency
+  ), reconciled AS (
+    SELECT COALESCE(w.id::text, l.account_id) AS account_id,
+           COALESCE(w.currency, l.currency) AS currency,
+           COALESCE(w.balance, 0)::numeric AS wallet_balance,
+           COALESCE(l.net_flow, 0)::numeric AS ledger_balance
+      FROM wallets w
+      FULL OUTER JOIN wallet_ledger l
+        ON l.account_id = w.id::text AND l.currency = w.currency
+  )
+  SELECT COUNT(*) FROM reconciled
+   WHERE wallet_balance <> ledger_balance")"
+if [[ "$discrepancies" != "0" ]]; then
+  echo "wallet/ledger reconciliation failed in $discrepancies account(s)" >&2
   exit 1
 fi
 

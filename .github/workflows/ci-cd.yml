@@ -24,26 +24,72 @@ jobs:
     name: Validate configuration
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Required files
         run: |
-          for f in docker-compose.yml Caddyfile .env.example client/Dockerfile client/nginx.conf \
-                   server/Dockerfile server/migrations/001_init.js ops/deploy/deploy.sh; do
+          for f in docker-compose.yml docker-compose.blue-green.yml Caddyfile Caddyfile.template .env.example \
+                   client/Dockerfile client/nginx.conf server/Dockerfile server/migrations/001_init.js \
+                   ops/deploy/deploy.sh ops/deploy/fetch-secrets.sh ops/secrets/fetch-secrets.sh \
+                   ops/secrets/entrypoint.sh ops/caddy/render-caddyfile.sh \
+                   ops/caddy/upstreams/api.caddy ops/caddy/upstreams/web.caddy \
+                   docs/openapi.yaml; do
             test -f "$f" || { echo "::error file=$f::missing"; exit 1; }
           done
+
+      - name: Caddyfile template renders and validates for staging and production
+        run: |
+          ENVIRONMENT=staging DOMAIN=staging.example.com ./ops/caddy/render-caddyfile.sh /tmp/Caddyfile.staging
+          grep -q 'staging.example.com' /tmp/Caddyfile.staging
+          grep -q 'import /etc/caddy/upstreams/api.caddy' /tmp/Caddyfile.staging
+          ENVIRONMENT=production DOMAIN=paynext.example.com ./ops/caddy/render-caddyfile.sh /tmp/Caddyfile.prod
+          grep -q 'paynext.example.com' /tmp/Caddyfile.prod
+          grep -q 'import /etc/caddy/upstreams/api.caddy' /tmp/Caddyfile.prod
+          grep -q 'import /etc/caddy/upstreams/web.caddy' /tmp/Caddyfile.prod
+          docker run --rm -e TRACING_DIRECTIVE="" -v /tmp/Caddyfile.staging:/etc/caddy/Caddyfile:ro -v "$PWD/ops/caddy/upstreams:/etc/caddy/upstreams:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm -e TRACING_DIRECTIVE="" -v /tmp/Caddyfile.prod:/etc/caddy/Caddyfile:ro -v "$PWD/ops/caddy/upstreams:/etc/caddy/upstreams:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          rm -f /tmp/Caddyfile.staging /tmp/Caddyfile.prod
+
+      - name: Validate OpenAPI spec
+        run: |
+          python3 - <<'PY'
+          import yaml
+          with open("docs/openapi.yaml", "r", encoding="utf-8") as f:
+              spec = yaml.safe_load(f)
+          assert str(spec.get("openapi", "")).startswith("3.0."), "openapi must be 3.0.x"
+          assert spec.get("info", {}).get("title"), "missing info.title"
+          assert "/health" in spec.get("paths", {}), "missing /health path"
+          print(f"OpenAPI valid: {len(spec['paths'])} paths")
+          PY
 
       - name: Docker Compose file is valid
         run: |
           cp .env.example .env
           docker compose config --quiet
+          PAYER_EMAIL_KEY="$(openssl rand -hex 32)" docker compose -f docker-compose.blue-green.yml --profile blue --profile green config --quiet
           rm .env
 
       - name: Shell scripts pass ShellCheck
-        run: shellcheck -x ops/deploy/*.sh ops/backup/*.sh ops/postgres/*.sh
+        run: shellcheck -x ops/deploy/*.sh ops/secrets/*.sh ops/backup/*.sh ops/postgres/*.sh ops/caddy/*.sh tests/chaos/*.sh
+
+      - name: Test deployment routing and rollback
+        run: ./ops/deploy/test-rollback.sh
+
+      - name: Prometheus alert rules and route selectors
+        run: |
+          docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /etc/prometheus/alerts.yml
+          docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /etc/prometheus/alerts.test.yml
+
+      - name: Check Prometheus and Alertmanager configuration
+        run: |
+          docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/ops/monitoring:/config:ro" --entrypoint /bin/amtool prom/alertmanager:v0.28.1 check-config /config/alertmanager.yml /config/alertmanager-local.yml
 
       - name: Client scripts parse
-        run: for f in $(find client/public/js -name '*.js'); do node --check "$f"; done
+        run: |
+          while IFS= read -r -d '' file; do
+            node --check "$file"
+          done < <(find client/public/js -name '*.js' -print0)
 
   test:
     name: Unit and integration tests
@@ -70,8 +116,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -85,7 +131,7 @@ jobs:
           if [ -f coverage/lcov-report/index.html ]; then
             echo "Coverage report uploaded as an artifact." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: coverage
@@ -118,18 +164,20 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
+      - name: Generate temporary key for the test database
+        run: echo "PAYER_EMAIL_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Apply migrations
         run: npm run migrate
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
           name: playwright-report
@@ -142,13 +190,16 @@ jobs:
     name: Dependency audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: npm audit (production dependencies, fail on high/critical)
+      - name: npm audit (server dependency tree, fail on high/critical)
         working-directory: server
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --audit-level=high
+      - name: npm audit (web dependency tree, fail on high/critical)
+        working-directory: web
+        run: npm audit --audit-level=high
 
   images:
     name: Build and scan ${{ matrix.component }} image
@@ -162,34 +213,51 @@ jobs:
       matrix:
         include:
           - component: api
-            context: server
+            context: .
+            dockerfile: server/Dockerfile
           - component: web
             context: client
+            dockerfile: client/Dockerfile
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Image reference
         id: meta
+        env:
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
-          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          owner="$(echo "$REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           echo "ref=ghcr.io/${owner}/paynext-${{ matrix.component }}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
       - name: Build (tagged with the Git SHA only; never "latest")
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
           context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
           load: true
+          pull: true
+          build-args: |
+            APK_UPGRADE=true
+            APK_UPGRADE_CACHE_BUSTER=${{ github.run_id }}-${{ github.run_attempt }}
           tags: ${{ steps.meta.outputs.ref }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+      - name: Check staging docs in the API image
+        if: matrix.component == 'api'
+        run: |
+          docker run --rm --network none "${{ steps.meta.outputs.ref }}" node -e "
+            require('node:fs').accessSync('/docs/openapi.yaml');
+            require.resolve('swagger-ui-dist/swagger-ui-bundle.js');
+          "
 
       - name: Trivy scan (fail on fixable high/critical)
         run: |
@@ -199,8 +267,11 @@ jobs:
 
       - name: Publish to GHCR (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
           # GHCR occasionally answers "unknown blob" mid-push; retry with backoff.
           for attempt in 1 2 3 4; do
             docker push "${{ steps.meta.outputs.ref }}" && break
@@ -208,7 +279,19 @@ jobs:
             echo "::warning::push attempt $attempt failed; retrying"
             sleep $((attempt * 10))
           done
+          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "${{ steps.meta.outputs.ref }}" || true)"
           echo "Published \`${{ steps.meta.outputs.ref }}\`" >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$digest" ] && echo "Digest: \`${digest}\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '{"component":"%s","tag":"%s","ref":"%s","digest":"%s"}\n' \
+            "${{ matrix.component }}" "${GITHUB_SHA}" "${{ steps.meta.outputs.ref }}" "$digest" \
+            > "digest-${{ matrix.component }}.json"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: image-digest-${{ matrix.component }}-${{ github.sha }}
+          path: digest-${{ matrix.component }}.json
+          retention-days: 30
 
   deploy-staging:
     name: Deploy to staging
@@ -217,8 +300,58 @@ jobs:
     permissions:
       contents: read
       packages: read
+      checks: read
+      deployments: read
+      actions: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
-      image_tag: ${{ github.sha }}
-    secrets: inherit
+      image_tag: ${{ needs.images.outputs.tag }}
+
+  zap:
+    name: ZAP baseline
+    needs: deploy-staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/zap-baseline.yml
+
+  pre-deploy-gate:
+    name: Pre-deploy production gate
+    runs-on: ubuntu-latest
+    needs: [validate, test, e2e, audit, images, deploy-staging, zap]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    outputs:
+      image_tag: ${{ needs.deploy-staging.outputs.image_tag }}
+    steps:
+      - name: Verify all tests, security scans, and staging checks passed
+        run: |
+          failed=0
+          {
+            echo "### Pre-deploy gate summary"
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for check in \
+            "validate:${{ needs.validate.result }}" \
+            "test:${{ needs.test.result }}" \
+            "e2e:${{ needs.e2e.result }}" \
+            "audit:${{ needs.audit.result }}" \
+            "images-trivy:${{ needs.images.result }}" \
+            "zap:${{ needs.zap.result }}" \
+            "deploy-staging:${{ needs.deploy-staging.result }}"; do
+            name="${check%%:*}"
+            result="${check#*:}"
+            echo "| \`${name}\` | \`${result}\` |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$result" != "success" ]; then
+              echo "::error::Pre-deploy gate blocked: '${name}' status is '${result}' (must be 'success')"
+              failed=1
+            fi
+          done
+          if [ -z "${{ needs.deploy-staging.outputs.image_tag }}" ]; then
+            echo "::error::Pre-deploy gate blocked: staging did not emit a verified image_tag"
+            failed=1
+          fi
+          if [ "$failed" -eq 0 ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Ready for **manual** promotion via **Actions → Deploy → Run workflow** (\`environment: production\`, \`action: deploy\`, \`image_tag: ${{ needs.deploy-staging.outputs.image_tag }}\`)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$failed"

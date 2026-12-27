@@ -42,8 +42,15 @@ const sendMoney = async (req, res, next) => {
       note: req.validated.note,
       userId: req.user.sub,
       auditContext: audit.contextFrom(req),
+      idempotencyClaim: req.idempotencyClaim,
     });
-    return res.status(201).json({ success: true, message: 'Transfer successful', data });
+    const { idempotencyResponse, ...responseData } = data;
+    if (idempotencyResponse) req.idempotencyClaim.completed = true;
+    return res.status(201).json(idempotencyResponse || {
+      success: true,
+      message: 'Transfer successful',
+      data: responseData,
+    });
   } catch (error) {
     return next(error);
   }

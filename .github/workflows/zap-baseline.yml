@@ -4,10 +4,7 @@ name: OWASP ZAP baseline
 # staging deploy, weekly, and on demand. Fails on any High-risk alert and
 # lists Medium alerts in the job summary. The HTML report is kept as an artifact.
 on:
-  workflow_run:
-    workflows: ["payNEXT CI/CD"]
-    branches: [main]
-    types: [completed]
+  workflow_call:
   schedule:
     - cron: "0 3 * * 1"
   workflow_dispatch:
@@ -17,20 +14,20 @@ permissions:
 
 jobs:
   zap:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    name: zap
     runs-on: ubuntu-latest
     environment: staging
     env:
       DOMAIN: ${{ secrets.DOMAIN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Check target
         id: target
         run: |
           if [ -z "$DOMAIN" ]; then
-            echo "::warning::ZAP scan skipped: the staging environment has no DOMAIN secret"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Missing staging DOMAIN. No baseline scan was run."
+            exit 1
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
@@ -48,7 +45,7 @@ jobs:
         if: steps.target.outputs.ready == 'true'
         run: python3 .zap/evaluate.py zap-report/report.json >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && steps.target.outputs.ready == 'true'
         with:
           name: zap-baseline-report

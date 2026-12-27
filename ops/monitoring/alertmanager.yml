@@ -1,0 +1,25 @@
+# Alertmanager routing configuration (credentials mounted as Compose secrets).
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: slack-alerts
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 2h
+  routes:
+    - matchers:
+        - alertname=~"ReadinessFailed|LedgerDiscrepancy|ReconciliationMismatches|ReconciliationOverdue"
+      receiver: pagerduty-oncall
+
+receivers:
+  - name: slack-alerts
+    slack_configs:
+      - api_url_file: /run/secrets/slack_alerts_webhook_url
+        channel: "#paynext-alerts"
+        send_resolved: true
+  - name: pagerduty-oncall
+    pagerduty_configs:
+      - routing_key_file: /run/secrets/pagerduty_routing_key
+        send_resolved: true

@@ -3,15 +3,17 @@ const walletModel = require('../models/walletModel');
 const { ApiError } = require('../lib/errors');
 
 /**
- * Transaction history for one of the caller's wallets (the primary wallet
- * unless `walletId` is given), newest first, with limit/offset pagination and
+ * Transaction history for an explicitly selected wallet, newest first, with limit/offset pagination and
  * an optional `type` filter.
  */
 const getHistory = async (req, res, next) => {
   try {
-    const { limit = 20, offset = 0, type = null, walletId } = req.validated;
+    const { limit = 20, offset = 0, type = null, walletId, walletNumber } = req.validated;
     const wallets = await walletModel.listByUser(req.user.sub);
-    const wallet = walletId ? wallets.find((w) => w.id === walletId) : wallets[0];
+    const wallet = walletId
+      ? wallets.find((w) => w.id === walletId)
+      : wallets.find((w) => w.wallet_number === walletNumber);
+    if (!walletId && !walletNumber) throw new ApiError('walletId or walletNumber is required', 400);
     if (!wallet) throw new ApiError('Wallet not found', 404);
 
     const [rows, total] = await Promise.all([

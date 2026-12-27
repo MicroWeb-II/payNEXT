@@ -42,8 +42,11 @@ const config = {
   nodeEnv,
   isProduction,
   isTest,
+  payerEmailKey: process.env.PAYER_EMAIL_KEY,
   port: int('PORT', 3000),
   logLevel: process.env.LOG_LEVEL || (isTest ? 'silent' : 'info'),
+  tracesEndpoint: process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+  lokiUrl: process.env.LOKI_URL,
   trustProxy: int('TRUST_PROXY_HOPS', 1),
   shutdownTimeoutMs: int('SHUTDOWN_TIMEOUT_MS', 10000),
 
@@ -98,8 +101,13 @@ const config = {
   },
 
   metrics: {
+    reconcile: bool('RECONCILIATION_ENABLED', false),
     enabled: bool('METRICS_ENABLED', true),
     token: process.env.METRICS_TOKEN || '',
+  },
+
+  docs: {
+    enabled: process.env.DEPLOY_ENV === 'staging' && bool('ENABLE_API_DOCS', false),
   },
 };
 

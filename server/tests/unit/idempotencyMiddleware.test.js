@@ -55,6 +55,7 @@ test.each([
   const res = makeRes();
   await idempotency(makeReq('valid-key-123'), res, jest.fn());
   expect(res.status).toHaveBeenCalledWith(status);
+  if (state === 'processing') expect(res.headers['Retry-After']).toBe('1');
 });
 
 test('replays a stored response', async () => {
@@ -76,7 +77,10 @@ test('stores successful responses and releases the key after server errors', asy
   ok.statusCode = 201;
   ok.json({ id: 1 });
   await flush();
-  expect(store.complete).toHaveBeenCalledWith('user-1', 'valid-key-123', '/api/v1/transfers/', 201, { id: 1 });
+  expect(store.complete).toHaveBeenCalledWith(
+    'user-1', 'valid-key-123', '/api/v1/transfers/', 201, { id: 1 },
+    { id: undefined, processingToken: undefined },
+  );
   expect(originalJson).toHaveBeenCalledWith({ id: 1 });
 
   const failed = makeRes();
@@ -84,7 +88,22 @@ test('stores successful responses and releases the key after server errors', asy
   failed.statusCode = 500;
   failed.json({ error: 'x' });
   await flush();
-  expect(store.remove).toHaveBeenCalledWith('user-1', 'valid-key-456', '/api/v1/transfers/');
+  expect(store.remove).toHaveBeenCalledWith(
+    'user-1', 'valid-key-456', '/api/v1/transfers/',
+    { id: undefined, processingToken: undefined },
+  );
+});
+
+test('does not persist a transfer response that was committed with its transaction', async () => {
+  store.begin.mockResolvedValue({ state: 'new', id: 'claim-id', processingToken: 'claim-token' });
+  const req = makeReq('valid-key-789');
+  const res = makeRes();
+  await idempotency(req, res, jest.fn());
+  req.idempotencyClaim.completed = true;
+  res.statusCode = 201;
+  res.json({ success: true });
+  await flush();
+  expect(store.complete).not.toHaveBeenCalled();
 });
 
 test('still responds when persisting the response fails', async () => {

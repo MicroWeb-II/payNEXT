@@ -45,7 +45,7 @@ test('money movement is limited per IP even across users', async () => {
 
 test('read endpoints use their own looser bucket', async () => {
   const user = await register();
-  const read = () => api('get', '/api/v1/history').set(user.auth);
+  const read = () => api('get', `/api/v1/history?walletId=${user.wallet.id}`).set(user.auth);
   for (let i = 0; i < 3; i += 1) expect((await read()).status).toBe(200);
   expect((await read()).status).toBe(429);
 });

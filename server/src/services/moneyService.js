@@ -137,6 +137,17 @@ async function logTx(client, { walletId, type, amount, balanceAfter, referenceId
   return r.rows[0];
 }
 
+async function appendLedgerEntries(client, transactionId, currency, entries) {
+  if (entries.length < 2) throw new Error('A ledger transaction requires at least two entries');
+  for (const entry of entries) {
+    await client.query(
+      `INSERT INTO ledger_entries (transaction_id, account_type, account_id, direction, amount, currency)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [transactionId, entry.accountType, String(entry.accountId), entry.direction, entry.amount, currency],
+    );
+  }
+}
+
 async function gatewayLog(client, { walletId, provider, providerRef, type, amount, currency, status }) {
   const r = await client.query(
     `INSERT INTO gateway_transactions (wallet_id, provider, provider_transaction_id, type, amount, currency, status)
@@ -158,5 +169,6 @@ module.exports = {
   debit,
   adjustBalance,
   logTx,
+  appendLedgerEntries,
   gatewayLog,
 };

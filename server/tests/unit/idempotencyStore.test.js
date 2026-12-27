@@ -23,8 +23,10 @@ describe('request hashing', () => {
 
 describe('begin', () => {
   test('claims a new key', async () => {
-    pool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'x' }] });
-    await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({ state: 'new' });
+    pool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'x', processing_token: 'token-x' }] });
+    await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({
+      state: 'new', id: 'x', processingToken: 'token-x',
+    });
   });
 
   test('replays a completed request with the same payload', async () => {
@@ -53,14 +55,41 @@ describe('begin', () => {
     pool.query
       .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rows: [{ request_hash: HASH, response_status: 200, created_at: old }] })
-      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'x' }] });
-    await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({ state: 'new' });
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'x' }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'x', processing_token: 'token-x' }] });
+    await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({
+      state: 'new', id: 'x', processingToken: 'token-x',
+    });
 
     pool.query
       .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rows: [{ request_hash: HASH, response_status: 200, created_at: old }] })
       .mockResolvedValueOnce({ rowCount: 0, rows: [] });
     await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({ state: 'processing' });
+  });
+
+  test('loses an expired-key claim when another request inserts after expiry is deleted', async () => {
+    const old = new Date(Date.now() - store.TTL_MS - 1000).toISOString();
+    pool.query
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
+      .mockResolvedValueOnce({ rows: [{ request_hash: HASH, response_status: 200, created_at: old }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'expired' }] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] });
+    await expect(store.begin('user', 'key', '/pay', HASH)).resolves.toEqual({ state: 'processing' });
+  });
+
+  test('reclaims a stale transfer claim with a new fencing token', async () => {
+    const stale = new Date(Date.now() - store.TRANSFER_PROCESSING_RECOVERY_MS - 1000);
+    pool.query
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
+      .mockResolvedValueOnce({ rows: [{
+        id: 'claim-id', request_hash: HASH, response_status: null, created_at: fresh(),
+        updated_at: stale, processing_token: 'old-token',
+      }] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'claim-id', processing_token: 'new-token' }] });
+    await expect(store.begin('user', 'key', '/api/v1/transfers/', HASH)).resolves.toEqual({
+      state: 'new', id: 'claim-id', processingToken: 'new-token',
+    });
   });
 
   test('treats a row deleted between statements as processing', async () => {
@@ -70,16 +99,28 @@ describe('begin', () => {
 });
 
 describe('complete, remove and purge', () => {
+  test('does not complete a claim after another request has fenced its token', async () => {
+    const client = { query: jest.fn().mockResolvedValue({ rowCount: 0 }) };
+    await expect(store.completeInTransaction(
+      client,
+      { id: 'claim-id', processingToken: 'stale-token' },
+      201,
+      { ok: true },
+    )).resolves.toBe(false);
+    expect(client.query.mock.calls[0][0]).toContain('processing_token = $2');
+  });
+
   test('stores the serialised response', async () => {
     pool.query.mockResolvedValue({ rowCount: 1 });
-    await store.complete('user', 'key', '/pay', 201, { ok: true });
-    expect(pool.query.mock.calls[0][1]).toEqual(['user', 'key', '/pay', 201, '{"ok":true}']);
+    await store.complete('user', 'key', '/pay', 201, { ok: true }, { id: 'claim-id', processingToken: 'token' });
+    expect(pool.query.mock.calls[0][1]).toEqual(['claim-id', 'token', 201, '{"ok":true}']);
   });
 
   test('removes a key and purges expired keys', async () => {
     pool.query.mockResolvedValue({ rowCount: 3 });
-    await store.remove('user', 'key', '/pay');
+    await store.remove('user', 'key', '/pay', { id: 'claim-id', processingToken: 'token' });
     expect(pool.query.mock.calls[0][0]).toMatch(/^DELETE FROM idempotency_keys/);
+    expect(pool.query.mock.calls[0][1]).toEqual(['claim-id', 'token']);
     await expect(store.purgeExpired()).resolves.toBe(3);
   });
 

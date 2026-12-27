@@ -133,6 +133,27 @@ describe('transfers', () => {
     expect(await balance(b)).toBe('90.00');
   });
 
+  test('concurrent transfers into one wallet preserve every credit', async () => {
+    const recipient = await register();
+    const senders = await Promise.all(Array.from({ length: 8 }, () => register()));
+    await Promise.all(senders.map((sender) => topUp(sender, '2.00')));
+
+    const results = await Promise.all(
+      senders.map((sender) =>
+        transfer(sender, { toWalletNumber: recipient.wallet.wallet_number, amount: '1.25' })),
+    );
+
+    expect(results.every((result) => result.status === 201)).toBe(true);
+    expect(await balance(recipient)).toBe('10.00');
+    const entries = await pool.query(
+      `SELECT COUNT(*)::int AS count, SUM(amount)::text AS total
+       FROM ledger_entries
+       WHERE account_type = 'wallet' AND account_id = $1 AND direction = 'debit'`,
+      [recipient.wallet.id],
+    );
+    expect(entries.rows[0]).toEqual({ count: 8, total: '10.00' });
+  });
+
   test('concurrent withdrawals cannot overdraw a wallet', async () => {
     const user = await register();
     await topUp(user, '10.00');

@@ -1,0 +1,64 @@
+name: Staging Load Test
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      vus:
+        description: Peak virtual users
+        type: string
+        default: "50"
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    name: Run k6 wallet flow against staging
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      DOMAIN: ${{ secrets.DOMAIN }}
+      K6_TEST_EMAIL: ${{ secrets.LOAD_TEST_EMAIL }}
+      K6_TEST_PASSWORD: ${{ secrets.LOAD_TEST_PASSWORD }}
+      K6_RECIPIENT_WALLET: ${{ secrets.LOAD_TEST_RECIPIENT_WALLET }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Check staging target
+        id: target
+        run: |
+          if [ -z "$DOMAIN" ]; then
+            echo "::error::Missing staging DOMAIN. No load test was run."
+            exit 1
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run k6
+        if: steps.target.outputs.ready == 'true'
+        env:
+          PAYNEXT_LOAD_VUS: ${{ inputs.vus || '50' }}
+        run: |
+          if ! [[ "$PAYNEXT_LOAD_VUS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::vus must be a positive integer (got '$PAYNEXT_LOAD_VUS')"
+            exit 1
+          fi
+          docker run --rm -i --user "$(id -u):$(id -g)" \
+            -e K6_CONFIRM_STAGING=YES \
+            -e K6_BASE_URL="https://${DOMAIN}" \
+            -e PAYNEXT_LOAD_VUS="$PAYNEXT_LOAD_VUS" \
+            -e K6_TEST_EMAIL \
+            -e K6_TEST_PASSWORD \
+            -e K6_RECIPIENT_WALLET \
+            -v "$PWD/tests/load:/scripts:ro" \
+            -v "$PWD:/results:rw" \
+            grafana/k6:0.57.0 run --summary-export=/results/k6-summary.json /scripts/k6-wallet-flow.js
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && steps.target.outputs.ready == 'true'
+        with:
+          name: k6-load-summary
+          path: k6-summary.json
+          retention-days: 30
