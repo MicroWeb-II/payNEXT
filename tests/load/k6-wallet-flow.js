@@ -10,8 +10,8 @@ if (__ENV.K6_CONFIRM_STAGING !== 'YES' || !staging) {
 }
 
 const recipient = __ENV.K6_RECIPIENT_WALLET;
-const peak = Number(__ENV.K6_VUS || 100);
-if (!Number.isInteger(peak) || peak < 1) throw new Error('K6_VUS must be a positive integer.');
+const peak = Number(__ENV.PAYNEXT_LOAD_VUS || 100);
+if (!Number.isInteger(peak) || peak < 1) throw new Error('PAYNEXT_LOAD_VUS must be a positive integer.');
 
 export const options = {
   stages: [

@@ -45,8 +45,12 @@ Keep the fixture outside version control; it contains bearer tokens:
 Include at least 100 entries in `users`. Confirm staging's per-IP rate limits
 and the load-generator's source IP distribution are approved for this test;
 the production defaults allow only 20 money requests per source IP per 15
-minutes. Do not weaken production limits or spoof forwarded-IP headers. Record
-the deployed Git SHA and start/end time with the results.
+minutes. The API also limits each user. In an isolated staging window only,
+agree on a sufficient request budget for `RATE_LIMIT_MONEY_MAX` and
+`RATE_LIMIT_READ_MAX` with the operator. Apply it to the staging API,
+restart and confirm the settings before generating fresh tokens. Restore the
+normal limits after the run. Do not weaken production limits or spoof
+forwarded-IP headers. Record the settings, Git SHA and UTC times.
 
 ```sh
 K6_BASE_URL=https://staging.example.com \
@@ -54,6 +58,10 @@ K6_CONFIRM_STAGING=YES \
 K6_FIXTURE=/secure/path/paynext-staging-users.json \
 k6 run --summary-export=staging-load-summary.json ops/load/staging.js
 ```
+
+Leave `K6_DURATION`, `K6_VUS` and `PAYNEXT_LOAD_DURATION` unset for acceptance.
+For a short isolated smoke run only, `PAYNEXT_LOAD_DURATION` shortens the
+wallet scenario without replacing the replay scenario.
 
 The run performs top-up, transfer, balance and history requests at 100 VUs for five
 minutes, plus 100 concurrent transfers using the same idempotency key and

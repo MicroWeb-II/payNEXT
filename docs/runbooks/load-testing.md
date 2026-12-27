@@ -28,7 +28,7 @@ linked above for acceptance.
 ```bash
 K6_CONFIRM_STAGING=YES \
 K6_BASE_URL=https://staging.example.com \
-K6_VUS=100 \
+PAYNEXT_LOAD_VUS=100 \
 k6 run --summary-export=load-summary.json tests/load/k6-wallet-flow.js
 ```
 
