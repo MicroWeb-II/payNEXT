@@ -13,8 +13,16 @@ You usually do not need to act:
   within `HEALTH_TIMEOUT` seconds (default 180).
 - In production (blue-green), the previous slot and its image tag are kept warm
   during post-deploy smoke tests. If smoke tests fail, the Deploy workflow
-  automatically reverts the Caddy upstream back to the previous slot without
-  rebuilding, drains the failed slot, and verifies `/api/v1/health`.
+  automatically reverts `ops/caddy/upstreams/api.caddy` and
+  `ops/caddy/upstreams/web.caddy` to the previous slot recorded in
+  `.release/state.json`, reloads Caddy, drains the failed slot, and verifies
+  `/api/v1/health`.
+
+Verify the rollback state machine offline at any time with:
+
+```bash
+./ops/deploy/test-rollback.sh
+```
 
 Both cases are visible in the workflow run summary.
 
