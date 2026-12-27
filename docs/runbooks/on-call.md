@@ -1,12 +1,14 @@
 # On-Call Escalation & Handoff
 
-## Rotation & Contacts (placeholders — populate before launch)
+## Rotation and contacts
+
+Before launch, record the primary, backup, escalation contact and UTC shift times in the private team roster. Confirm the test page reached the assigned responder. Keep personal contact details out of this repository.
 
 | Tier | Channel | Target Ack |
 | --- | --- | --- |
 | Primary On-Call | PagerDuty: `paynext-primary` / Slack `#paynext-alerts` | 5 min (SEV-1), 15 min (SEV-2) |
 | Secondary / Backup | PagerDuty: `paynext-secondary` | 10 min after primary unacked |
-| Engineering Lead / Security | `oncall-lead@paynext.example.com` / `security@paynext.example.com` | Immediate for SEV-1 / security |
+| Engineering Lead / Security | Private escalation contact in the team roster | Immediate for SEV-1 / security |
 
 ## Escalation Path
 

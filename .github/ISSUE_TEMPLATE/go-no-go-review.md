@@ -16,7 +16,9 @@ labels: ["release", "launch-readiness"]
 - [ ] `OWASP ZAP baseline` clean (0 High alerts)
 - [ ] Staging verified in GitHub Deployments API for this exact SHA
 - [ ] Image digests match staging (`image-digest-api-*`, `image-digest-web-*`)
-- [ ] Ledger reconciliation passed (`0` mismatches)
+- [ ] All Phase 2 tasks complete
+- [ ] Zero reconciliation mismatches on staging for 24 consecutive hours
+- [ ] Primary and backup responders assigned for the launch window
 - [ ] Load & chaos test results attached (`tests/load/`, `tests/chaos/`)
 - [ ] Backup restore drill passed (`ops/backup/verify-restore.sh`)
 - [ ] Rollback drill verified (Caddy upstream revert + `.release/state.json`)

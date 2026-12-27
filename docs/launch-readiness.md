@@ -19,6 +19,10 @@ Use this checklist alongside the [Go/No-Go Review Issue Template](../.github/ISS
 
 ## Go/No-Go Sign-Off Checklist
 
+- [ ] All Phase 2 tasks complete with evidence linked in the release review.
+- [ ] Staging reconciliation has shown zero mismatches for 24 consecutive hours.
+- [ ] The 100-user load test met the latency and error targets, with zero 5xx responses.
+- [ ] Database interruption, API recovery and idempotent replay drills passed on staging.
 - [ ] CI green on release candidate SHA (`validate`, `test`, `e2e`, `audit`, `images`, `semgrep`).
 - [ ] Staging deployment verified for the exact candidate SHA via GitHub Deployments API.
 - [ ] OWASP ZAP baseline scan clean (0 High alerts).
@@ -27,4 +31,6 @@ Use this checklist alongside the [Go/No-Go Review Issue Template](../.github/ISS
 - [ ] Blue-green rollback drill tested (`ops/deploy/test-rollback.sh` + live staging drill).
 - [ ] No `.env` file exists on production host (`test ! -f /opt/paynext/.env`).
 - [ ] Security review signed off (no open unaccepted Critical/High findings).
-- [ ] On-call rotation and uptime monitors active with real alert destinations.
+- [ ] Primary and backup responders assigned for the launch window and handoff confirmed.
+- [ ] Uptime monitors active and test alerts received and resolved by the on-call team.
+- [ ] A private support channel for account issues has been confirmed before public launch.
