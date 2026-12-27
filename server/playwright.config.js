@@ -2,6 +2,8 @@ const { defineConfig } = require('@playwright/test');
 
 const apiEnv = {
   NODE_ENV: 'test',
+  DEPLOY_ENV: 'staging',
+  ENABLE_API_DOCS: 'true',
   LOG_LEVEL: process.env.LOG_LEVEL || 'warn',
   JWT_SECRET: process.env.JWT_SECRET || 'paynext-e2e-secret-at-least-32-characters',
   RATE_LIMIT_AUTH_MAX: '100',

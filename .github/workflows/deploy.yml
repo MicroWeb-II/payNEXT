@@ -188,9 +188,11 @@ jobs:
           if [ "$ACTION" = "deploy" ] && ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::image_tag must be a full 40-character Git SHA (got '$IMAGE_TAG')"; exit 1
           fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-          echo "url=https://${DOMAIN}" >> "$GITHUB_OUTPUT"
-          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+          {
+            echo "ready=true"
+            echo "url=https://${DOMAIN}"
+            echo "image_tag=${IMAGE_TAG}"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: steps.config.outputs.ready == 'true'
@@ -239,6 +241,8 @@ jobs:
             echo "IMAGE_REGISTRY=ghcr.io/${owner}"
             echo "IMAGE_TAG=${IMAGE_TAG}"
             echo "NODE_ENV=production"
+            echo "DEPLOY_ENV=staging"
+            echo "ENABLE_API_DOCS=true"
             echo "PORT=3000"
             echo "LOG_LEVEL=info"
             echo "DOMAIN=${DOMAIN}"
@@ -343,7 +347,7 @@ jobs:
         run: |
           check() {
             local url="$1"
-            for attempt in $(seq 1 20); do
+            for _ in $(seq 1 20); do
               if body="$(curl -fsS --max-time 10 "$url")"; then
                 echo "OK  $url -> $body"
                 return 0

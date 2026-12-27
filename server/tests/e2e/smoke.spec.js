@@ -83,3 +83,8 @@ test('register, log in, top up, transfer, view history and log out', async ({ pa
 
   expect(consoleErrors).toEqual([]);
 });
+
+test('staging Swagger UI renders the transfer endpoint', async ({ page }) => {
+  await page.goto(API + '/docs');
+  await expect(page.locator('#swagger-ui .opblock-post').filter({ hasText: '/transfers' })).toBeVisible();
+});

@@ -106,7 +106,7 @@ const config = {
   },
 
   docs: {
-    enabled: bool('ENABLE_API_DOCS', !isProduction),
+    enabled: process.env.DEPLOY_ENV === 'staging' && bool('ENABLE_API_DOCS', false),
   },
 };
 

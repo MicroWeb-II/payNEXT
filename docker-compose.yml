@@ -14,7 +14,9 @@ x-logging: &logging
 services:
   api:
     image: ${IMAGE_REGISTRY:-paynext}/paynext-api:${IMAGE_TAG:?IMAGE_TAG must be set (Git SHA or "local")}
-    build: ./server
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     restart: unless-stopped
     init: true
     env_file:

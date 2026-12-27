@@ -78,7 +78,10 @@ jobs:
           docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /etc/prometheus/alerts.test.yml
 
       - name: Client scripts parse
-        run: for f in $(find client/public/js -name '*.js'); do node --check "$f"; done
+        run: |
+          while IFS= read -r -d '' file; do
+            node --check "$file"
+          done < <(find client/public/js -name '*.js' -print0)
 
   test:
     name: Unit and integration tests
@@ -200,9 +203,11 @@ jobs:
       matrix:
         include:
           - component: api
-            context: server
+            context: .
+            dockerfile: server/Dockerfile
           - component: web
             context: client
+            dockerfile: client/Dockerfile
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
@@ -223,6 +228,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
           context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
           load: true
           pull: true
           build-args: |
@@ -234,6 +240,14 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+      - name: Check staging docs in the API image
+        if: matrix.component == 'api'
+        run: |
+          docker run --rm --network none "${{ steps.meta.outputs.ref }}" node -e "
+            require('node:fs').accessSync('/docs/openapi.yaml');
+            require.resolve('swagger-ui-dist/swagger-ui-bundle.js');
+          "
 
       - name: Trivy scan (fail on fixable high/critical)
         run: |
