@@ -1,0 +1,40 @@
+# External uptime monitoring config-as-code (default provider: UptimeRobot).
+# Populate ${PAYNEXT_DOMAIN} and alert contact IDs in CI or provider console;
+# never commit real API keys or webhook URLs.
+provider: uptimerobot
+api_key_env: UPTIMEROBOT_API_KEY
+
+monitors:
+  - name: paynext-liveness
+    type: https
+    url: "https://${PAYNEXT_DOMAIN}/healthz"
+    interval_seconds: 60
+    timeout_seconds: 10
+    expected_status: 200
+    alert_contacts:
+      - pagerduty-paynext-primary
+      - slack-paynext-alerts
+
+  - name: paynext-api-readiness
+    type: keyword
+    url: "https://${PAYNEXT_DOMAIN}/api/v1/health"
+    interval_seconds: 60
+    timeout_seconds: 10
+    expected_status: 200
+    keyword: '"database":"ok"'
+    keyword_type: exists
+    alert_contacts:
+      - pagerduty-paynext-primary
+      - slack-paynext-alerts
+      - email-oncall-lead
+
+alert_contacts:
+  - id: pagerduty-paynext-primary
+    type: pagerduty
+    routing_key_env: PAGERDUTY_ROUTING_KEY
+  - id: slack-paynext-alerts
+    type: slack
+    webhook_url_env: SLACK_ALERTS_WEBHOOK_URL
+  - id: email-oncall-lead
+    type: email
+    address_env: ONCALL_ALERT_EMAIL
