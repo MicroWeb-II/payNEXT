@@ -110,6 +110,11 @@ ops/deploy/deploy.sh status
 API health check on the new image, and rolls back to the previous release if
 it does not become healthy. Release history lives in `.release/`.
 
+The staging deploy workflow sets `ENABLE_API_DOCS=true` so the rendered OpenAPI
+3.0.3 docs are served at `https://<staging-domain>/api/v1/docs` (alongside
+`/api/v1/openapi.yaml` and `/api/v1/openapi.json`). Production explicitly sets
+`ENABLE_API_DOCS=false` and returns `404`.
+
 ## Checks after a deploy
 
 ```bash

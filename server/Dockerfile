@@ -15,6 +15,8 @@ RUN if [ "$APK_UPGRADE" = "true" ]; then : "$APK_UPGRADE_CACHE_BUSTER" && apk up
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node src ./src
+COPY --chown=node:node openapi.yaml ./openapi.yaml
+COPY --chown=node:node openapi.json ./openapi.json
 COPY --chown=node:node migrations ./migrations
 COPY --chown=node:node scripts ./scripts
 # Package managers are not needed at runtime; removing them shrinks the attack surface.

@@ -50,17 +50,24 @@ jobs:
           docker run --rm -e TRACING_DIRECTIVE="" -v /tmp/Caddyfile.prod:/etc/caddy/Caddyfile:ro -v "$PWD/ops/caddy/upstreams:/etc/caddy/upstreams:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           rm -f /tmp/Caddyfile.staging /tmp/Caddyfile.prod
 
-      - name: Validate OpenAPI spec
+      - name: Validate OpenAPI spec and packaged server copy
         run: |
+          cmp -s docs/openapi.yaml server/openapi.yaml || { echo "::error::server/openapi.yaml is out of sync with docs/openapi.yaml"; exit 1; }
           python3 - <<'PY'
-          import yaml
+          import json, yaml
           with open("docs/openapi.yaml", "r", encoding="utf-8") as f:
               spec = yaml.safe_load(f)
+          with open("server/openapi.json", "r", encoding="utf-8") as f:
+              packaged = json.load(f)
           assert str(spec.get("openapi", "")).startswith("3.0."), "openapi must be 3.0.x"
           assert spec.get("info", {}).get("title"), "missing info.title"
           assert "/health" in spec.get("paths", {}), "missing /health path"
-          print(f"OpenAPI valid: {len(spec['paths'])} paths")
+          assert spec == packaged, "server/openapi.json is out of sync with docs/openapi.yaml"
+          print(f"OpenAPI valid and in sync: {len(spec['paths'])} paths")
           PY
+
+      - name: Pre-deploy gate unit tests
+        run: python3 -m unittest ops/deploy/test_pre_deploy_gate.py -v
 
       - name: Docker Compose file is valid
         run: |
