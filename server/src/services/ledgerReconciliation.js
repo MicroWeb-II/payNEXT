@@ -62,4 +62,26 @@ async function reconcileLedger(db = pool) {
   return result.rows[0];
 }
 
-module.exports = { reconcileLedger };
+async function checkLedger(db = pool) {
+  const metrics = require('../observability/metrics');
+  const logger = require('../observability/logger');
+  try {
+    const report = await reconcileLedger(db);
+    const total = report.discrepancy_count + report.negative_balance_count +
+      report.orphan_ledger_count + report.duplicate_idempotency_count;
+    metrics.discrepancies.set(report.discrepancy_count);
+    metrics.mismatches.set(total);
+    if (total) {
+      logger.error({ event: 'ledger_reconciliation_discrepancy', total, ...report }, 'Ledger reconciliation discrepancy');
+      return false;
+    }
+    metrics.reconciliationLastSuccess.setToCurrentTime();
+    logger.info({ event: 'ledger_reconciliation_ok', account_count: report.account_count, discrepancy_count: 0, totalMismatches: 0 }, 'Ledger reconciliation completed');
+    return true;
+  } catch (err) {
+    logger.error({ err, event: 'ledger_reconciliation_failed' }, 'Ledger reconciliation failed');
+    return false;
+  }
+}
+
+module.exports = { reconcileLedger, checkLedger };

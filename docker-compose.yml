@@ -23,6 +23,7 @@ services:
       - .env
     environment:
       NODE_ENV: ${NODE_ENV:-production}
+      RECONCILIATION_ENABLED: "true"
       DB_HOST: ${DB_HOST:-db}
       DB_SSL: ${DB_SSL:-false}
     stop_grace_period: 20s
