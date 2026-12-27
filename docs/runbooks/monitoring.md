@@ -37,6 +37,31 @@ above 300 ms, or transfer p95 above 500 ms must persist for five minutes.
 Pool usage above 80%, a nonzero discrepancy count and failed readiness checks
 alert at the next evaluation.
 
+## Staging reconciliation evidence
+
+After deploying the verified images, set the Grafana and alert credentials
+described here and start the overlays from the staging deployment directory.
+Use an approved window as this can recreate the API and Caddy containers.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml \
+  -f docker-compose.alerts.yml up -d --no-build
+docker compose logs --since 24h --timestamps api | grep 'ledger_reconciliation_'
+```
+
+Check that every hour of the full window has a successful run with zero
+mismatches. Investigate missing hours, failures and discrepancies. Use Loki
+for rotated logs. Save timestamps and the deployed SHA. A manual run or a
+single green metric cannot establish 24 hours of coverage. Recheck overlays
+after deployments and restart the observation window after drills.
+
+If `METRICS_TOKEN` is set, the overlay passes it to Prometheus. Verify
+the API target is up and the dashboard has data.
+The staging overlay targets `api:3000`. In production use a private scrape
+target for the current blue or green slot, verify it after each switch, and
+configure the [production collectors](secrets-management.md). Keep the
+public metrics route blocked.
+
 ## Check readiness and shutdown
 
 On a disposable local stack, request `/healthz` through Caddy and confirm
