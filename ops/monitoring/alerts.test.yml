@@ -25,3 +25,18 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 1
+  - interval: 1m
+    input_series:
+      - series: 'paynext_reconciliation_last_success_timestamp_seconds{instance="api:3000"}'
+        values: '1+0x72'
+    alert_rule_test:
+      - alertname: ReconciliationOverdue
+        eval_time: 64m
+        exp_alerts: []
+      - alertname: ReconciliationOverdue
+        eval_time: 72m
+        exp_alerts:
+          - exp_labels:
+              instance: api:3000
+            exp_annotations:
+              summary: No clean reconciliation in the last 70 minutes

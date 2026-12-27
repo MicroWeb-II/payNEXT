@@ -47,7 +47,7 @@ export const options = {
     wallet_load: {
       executor: 'constant-vus',
       vus: 100,
-      duration: __ENV.K6_DURATION || '5m',
+      duration: __ENV.PAYNEXT_LOAD_DURATION || '5m',
       exec: 'walletFlow',
     },
     idempotency_replay: {

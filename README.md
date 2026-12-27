@@ -67,6 +67,7 @@ Browser ──HTTPS──► Caddy ──┬── /api/* ──► api (Node/Ex
 ```bash
 cp .env.example .env            # DOMAIN=localhost, IMAGE_TAG=local
 # set DB_PASSWORD and JWT_SECRET (openssl rand -base64 48) in .env
+# generate PAYER_EMAIL_KEY once with openssl rand -hex 32 and keep it with this database
 docker compose up -d --build
 ```
 
@@ -86,6 +87,7 @@ From `server/`:
 npm ci
 npm run test:db:up                       # disposable PostgreSQL on port 55432
 export DB_HOST=localhost DB_PORT=55432 DB_USER=paynext_test DB_PASSWORD=paynext_test DB_NAME=paynext_test
+export PAYER_EMAIL_KEY="$(openssl rand -hex 32)"  # reuse until the disposable DB is removed
 npm run test:ci                          # Jest, serial, with the coverage gate
 npx playwright install chromium
 npm run test:e2e                         # browser smoke test of the main money flow
@@ -116,15 +118,15 @@ The `ledger_entries` table is append-only. Migration 009 seeds every pre-existin
 
 The database uniquely scopes idempotency keys to a user and endpoint, validates the stored SHA-256 payload hash, and prevents changing that hash after a key is claimed. Expired keys are reclaimed by deleting the expired claim and inserting a new one.
 
-Run `cd server && npm run reconcile:ledger` on a schedule (for example, hourly via cron) using the API's database environment. It checks each wallet balance against that wallet's net ledger flow, logs an ERROR and exits non-zero on any difference (including orphaned wallet ledger accounts); route those error logs or failed job runs to the operations alert channel.
+The Compose API runs reconciliation on startup and every hour. For a manual check, run `cd server && npm run reconcile:ledger` using the API database environment. It checks each wallet balance against that wallet's net ledger flow, logs an ERROR and exits non-zero on any difference (including orphaned wallet ledger accounts); route those error logs or failed job runs to the operations alert channel.
 
 Future payment integrations implement `topUp({ amount, currency, idempotencyKey, metadata })` and `withdraw(...)`, returning a normalized `{ providerTransactionId }` result. Wrap the adapter with `protectPaymentProvider` from `server/src/services/paymentProviders/protectedPaymentProvider.js`; the shared `CircuitBreaker` opens after consecutive classified provider failures, admits one half-open probe after its reset timeout, and rethrows original provider errors. Supply `shouldTrip(error)` to avoid counting business declines as provider outages. No Stripe/PayPal adapter is enabled; breaker state is process-local, so each API replica has its own breaker.
 
 ## 🔄 Branches and delivery
 
-Work happens on `devs`, is merged into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>` (recording image digests), deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production **never** runs automatically on push to `main`: promote a staging-verified SHA manually via **Actions → Deploy → Run workflow** (`environment: production`), which passes the `pre-deploy-gate` (CI tests, security scans, GitHub Deployments API staging check), waits for required-reviewer approval on the `production` environment, pulls secrets in memory via `ops/secrets/fetch-secrets.sh`, and executes a zero-downtime blue-green deployment (`docker-compose.blue-green.yml`) with atomic Caddy upstream switching (`/etc/caddy/upstreams/{api,web}.caddy`) and automatic rollback.
+Work happens on `devs`, is cherry-picked into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>` (recording image digests), deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production **never** runs automatically on push to `main`: promote a staging-verified SHA manually via **Actions → Deploy → Run workflow** (`environment: production`), which passes the `pre-deploy-gate` (CI tests, security scans, GitHub Deployments API staging check), waits for required-reviewer approval on the `production` environment, pulls secrets in memory via `ops/secrets/fetch-secrets.sh`, and executes a blue-green deployment (read the [migration 011 precautions](docs/runbooks/rollback.md) before upgrading) (`docker-compose.blue-green.yml`) with atomic Caddy upstream switching (`/etc/caddy/upstreams/{api,web}.caddy`) and automatic rollback.
 
-- **API spec**: [`docs/openapi.yaml`](docs/openapi.yaml) (served at `/api/v1/docs` only when `ENABLE_API_DOCS=true`; `404` in production)
+- **API spec**: [`docs/openapi.yaml`](docs/openapi.yaml) (Swagger UI at `/api/v1/docs` requires `DEPLOY_ENV=staging` and `ENABLE_API_DOCS=true`)
 - **User docs**: [`docs/user/`](docs/user/README.md) (FAQ, support contact, wallet recovery)
 - **Launch readiness**: [`docs/launch-readiness.md`](docs/launch-readiness.md) and `.github/ISSUE_TEMPLATE/go-no-go-review.md`
 - **Operational runbooks**: [`docs/runbooks/`](docs/runbooks/README.md) (staging/production deploy, secrets management, rollback, database restore, monitoring, load & chaos testing, incident response, on-call escalation)

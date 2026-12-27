@@ -38,13 +38,22 @@ if [[ "$DEPLOY_STRATEGY" == "blue-green" ]]; then
     source "$CONFIG_FILE"
     set +a
   fi
-  if [[ "${1:-}" == "deploy" || "${1:-}" == "rollback" ]]; then
+  if [[ "${1:-}" == "deploy" || "${1:-}" == "rollback" || "${1:-}" == "drain" || "${1:-}" == "status" ]]; then
     # Inject DB_PASSWORD, JWT_SECRET, METRICS_TOKEN, etc. into memory only.
     # shellcheck disable=SC1091
     source ops/deploy/fetch-secrets.sh
+    if [[ -n "${OTEL_EXPORTER_OTLP_ENDPOINT:-}" ]]; then
+      export TRACING_DIRECTIVE=tracing
+    fi
   fi
 else
   [[ -f .env ]] || die ".env is missing; it is written by the CI deploy job"
+  # Compose reads .env itself. The host-side Caddy renderer needs just the
+  # public hostnames, without evaluating the secrets as shell commands.
+  DOMAIN="$(sed -n 's/^DOMAIN=//p' .env)"
+  WWW_DOMAIN="$(sed -n 's/^WWW_DOMAIN=//p' .env)"
+  [[ -n "$DOMAIN" ]] || die "DOMAIN is missing in .env"
+  export DOMAIN WWW_DOMAIN
 fi
 
 current() { cat "$STATE_DIR/current" 2>/dev/null || true; }
@@ -191,6 +200,8 @@ start_release() {
   IMAGE_TAG="$tag" docker compose -f "$COMPOSE_FILE" up -d --no-build --remove-orphans || { log "docker compose up failed for $tag"; return 1; }
   docker compose -f "$COMPOSE_FILE" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
     || { log "Caddyfile is invalid"; return 1; }
+  docker compose -f "$COMPOSE_FILE" exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
+    || { log "Caddy reload failed"; return 1; }
   wait_healthy_services "$tag" api web
 }
 
@@ -232,7 +243,10 @@ start_blue_green_release() {
   set_env_var "$slot_var" "$tag"
   set_env_tag "$tag"
 
-  # Ensure shared infrastructure (db, backup, caddy) is up without touching old slot.
+  # Keep serving the active slot during migrations, even if Caddy restarts.
+  local serving_slot="${old_slot:-$new_slot}"
+  write_upstream_snippets "api-${serving_slot}:3000" "web-${serving_slot}:80" || return 1
+  render_caddyfile production || return 1
   docker compose -f "$COMPOSE_FILE" up -d --no-build db backup caddy || return 1
 
   # Run backward-compatible expand-contract migrations before starting the new slot.

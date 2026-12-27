@@ -15,27 +15,12 @@ const migrate = require('./migrate');
 const idempotencyStore = require('./services/idempotencyStore');
 const refreshTokenService = require('./services/refreshTokenService');
 
+const { checkLedger } = require('./services/ledgerReconciliation');
+
 const HOUSEKEEPING_INTERVAL_MS = 60 * 60 * 1000;
 
 async function housekeeping() {
-  if (config.metrics.reconcile) {
-    try {
-      const { reconcileLedger } = require('./services/ledgerReconciliation');
-      const { discrepancies, mismatches } = require('./observability/metrics');
-      const report = await reconcileLedger();
-      const count = report.discrepancy_count;
-      const totalMismatches =
-        count +
-        (report.negative_balance_count || 0) +
-        (report.orphan_ledger_count || 0) +
-        (report.duplicate_idempotency_count || 0);
-      discrepancies.set(count);
-      mismatches.set(totalMismatches);
-      if (totalMismatches) logger.error({ ...report, totalMismatches }, 'Ledger reconciliation discrepancy');
-    } catch (err) {
-      logger.error({ err }, 'Ledger reconciliation failed');
-    }
-  }
+  if (config.metrics.reconcile) await checkLedger();
 
   try {
     const [keys, tokens] = await Promise.all([

@@ -7,6 +7,7 @@ const source = fs.readFileSync(new URL('./k6-wallet-flow.js', import.meta.url), 
 // Strip ESM imports/exports so we can execute the script body against controlled mocks.
 const transformed = source
   .replace(/^import .*$/gm, '')
+  .replace(/export function setup/, 'function setup')
   .replace(/export const /g, 'const ')
   .replace(/export default function/, 'function defaultFn');
 
@@ -22,7 +23,6 @@ function makeResp(status, body) {
 function runScenario({ loginBody, transferStatus, email = 'u@test.local', password = 'secret' }) {
   const calls = [];
   const checks = [];
-  let counterAdds = 0;
 
   const sandbox = {
     __ENV: {
@@ -39,11 +39,6 @@ function runScenario({ loginBody, transferStatus, email = 'u@test.local', passwo
     Boolean,
     encodeURIComponent,
     JSON,
-    Counter: class {
-      add(n) {
-        counterAdds += n;
-      }
-    },
     sleep: () => {},
     fail: (msg) => {
       throw new Error(`K6_FAIL:${msg}`);
@@ -62,7 +57,7 @@ function runScenario({ loginBody, transferStatus, email = 'u@test.local', passwo
         calls.push({ method: 'GET', url, opts });
         if (url.endsWith('/api/v1/health')) return makeResp(200, { success: true });
         if (url.endsWith('/api/v1/wallets')) return makeResp(200, { data: [{ id: 'w-123' }] });
-        if (url.includes('/api/v1/history?walletId=w-123')) return makeResp(200, { data: [] });
+        if (url.includes('/api/v1/history?') && new URL(url).searchParams.get('walletId') === 'w-123') return makeResp(200, { data: [] });
         return makeResp(400, { success: false });
       },
       post: (url, body, opts) => {
@@ -75,30 +70,22 @@ function runScenario({ loginBody, transferStatus, email = 'u@test.local', passwo
   };
 
   vm.createContext(sandbox);
-  vm.runInContext(`${transformed}\ndefaultFn();`, sandbox);
-  return { calls, checks, counterAdds };
+  vm.runInContext(`${transformed}\ndefaultFn(setup());`, sandbox);
+  return { calls, checks };
 }
 
-// 1. Happy path: data.token extracted, history includes walletId, transfer accepts 201
-const ok = runScenario({ loginBody: { data: { token: 'jwt-123' } }, transferStatus: 201 });
-assert.equal(ok.counterAdds, 1, 'authenticated step counter must increment');
-assert.ok(ok.calls.some((c) => c.url.includes('/api/v1/history?walletId=w-123')));
-assert.ok(ok.checks.every((c) => c.res), `all checks should pass: ${JSON.stringify(ok.checks)}`);
-
-// 2. Missing data.token must hard-fail
-assert.throws(
-  () => runScenario({ loginBody: { data: {} }, transferStatus: 201 }),
-  /K6_FAIL:Login failed or data\.token missing/,
-);
-
-// 3. Missing credentials must fail at startup
-assert.throws(
-  () => runScenario({ loginBody: { data: { token: 'x' } }, transferStatus: 201, email: '' }),
-  /K6_TEST_EMAIL and K6_TEST_PASSWORD are required/,
-);
-
-// 4. Transfer 200 must NOT pass (only 201 or 429 accepted)
-const wrongTransfer = runScenario({ loginBody: { data: { token: 'jwt-123' } }, transferStatus: 200 });
-assert.equal(wrongTransfer.checks.find((c) => c.name === 'transfer 201 or 429').res, false);
-
-console.log('OK: k6 wallet flow contract verified (data.token, walletId history, 201 transfer, hard fails)');
+const loginBody = { data: { token: 'jwt-123' } };
+const ok = runScenario({ loginBody, transferStatus: 201 });
+assert.ok(ok.checks.every((c) => c.res));
+const history = ok.calls.find(c => c.url.includes('/api/v1/history?'));
+assert.equal(new URL(history.url).searchParams.get('walletId'), 'w-123');
+const transfer = ok.calls.find(c => c.url.endsWith('/api/v1/transfers'));
+assert.equal(transfer.opts.headers.Authorization, 'Bearer ' + loginBody.data.token);
+assert.ok(transfer.opts.headers['Idempotency-Key']);
+assert.equal(JSON.parse(transfer.body).fromWalletId, 'w-123');
+assert.throws(() => runScenario({ loginBody: { data: {} } }), /Login did not return data\.token/);
+assert.throws(() => runScenario({ email: '' }), /K6_TEST_EMAIL/);
+for (const transferStatus of [200, 429]) {
+  assert.throws(() => runScenario({ loginBody, transferStatus }), /transfer failed/);
+}
+console.log('Wallet flow contract passed');

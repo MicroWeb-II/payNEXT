@@ -1,12 +1,7 @@
-# Support Contact
+# Contact the payNEXT team
 
-If you run into a wallet issue, delayed transfer, or suspected unauthorized activity, reach our support team through the channels below:
+For general questions or reproducible bugs, [open an issue in the project repository](https://github.com/MicroWeb-II/payNEXT/issues/new). Include the steps to reproduce the problem, what you expected and what happened. Use synthetic examples.
 
-- **Email**: `TODO: replace with real monitored support address before launch`
-- **In-app / Status**: Check `/api/v1/health` or the status page for ongoing service incidents.
-- **Hours**: 24/7 triage for locked accounts and unauthorized transfer reports; business hours for general billing inquiries.
+**GitHub issues are public.** Keep email addresses, wallet numbers, balances, transaction references, screenshots with personal data, passwords and verification codes out of public reports.
 
-## What to include in a support request
-- Your registered email address (never send your password).
-- The `X-Request-Id` header or transaction reference number, if available.
-- The approximate date, time, and currency/amount involved.
+For a locked wallet or an unfamiliar transaction, contact the project team privately through your course contact. Keep the time of the incident and request ID for private follow-up. For a suspected vulnerability, follow the [private reporting instructions](../../SECURITY.md).

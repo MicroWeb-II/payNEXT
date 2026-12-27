@@ -9,25 +9,26 @@ procedure and idempotency replay checks.
 | Metric | Threshold |
 | --- | --- |
 | Concurrent virtual users | 100 VUs (staging acceptance) |
-| Wallet read p95 (`/wallets`, `/history`, `/health`) | `< 300 ms` |
+| Wallet read p95 (`/wallets`, `/history`) | `< 300 ms` |
 | Transfer p95 (`POST /transfers`) | `< 500 ms` |
 | Auth p95 (`POST /auth/login`) | `< 500 ms` |
 | HTTP error rate | `< 0.5%` (0 5xx responses for acceptance) |
-| Authenticated steps completed | `paynext_auth_steps_completed > 0` (hard fail if skipped) |
 
-## Running the Full Authenticated Flow
+## Scheduled and manual wallet smoke test
 
-Provide synthetic staging account credentials and a recipient wallet number so
-login (`data.token`), wallet listing, history (`?walletId=...`), and transfer
-(`HTTP 201`) all execute:
+Use a funded synthetic sender with a single USD wallet and a separate USD
+recipient. Export `K6_TEST_EMAIL`, `K6_TEST_PASSWORD` and `K6_RECIPIENT_WALLET`
+from your staging secret store. The workflow uses `LOAD_TEST_EMAIL`,
+`LOAD_TEST_PASSWORD` and `LOAD_TEST_RECIPIENT_WALLET` from the staging environment.
+The script logs in once and transfers $0.01 per iteration. Confirm funding and
+the staging rate limits before running. A missing credential, skipped transfer,
+or unexpected HTTP status fails the run. Use the separate 100-wallet procedure
+linked above for acceptance.
 
 ```bash
 K6_CONFIRM_STAGING=YES \
 K6_BASE_URL=https://staging.example.com \
-K6_VUS=100 \
-K6_TEST_EMAIL=loadtest@staging.invalid \
-K6_TEST_PASSWORD='<synthetic-password>' \
-K6_RECIPIENT_WALLET='PAYNX-123456' \
+PAYNEXT_LOAD_VUS=100 \
 k6 run --summary-export=load-summary.json tests/load/k6-wallet-flow.js
 ```
 

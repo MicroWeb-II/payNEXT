@@ -30,8 +30,8 @@ jobs:
         id: target
         run: |
           if [ -z "$DOMAIN" ]; then
-            echo "::warning::Load test skipped: staging environment has no DOMAIN secret"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Missing staging DOMAIN. No load test was run."
+            exit 1
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
@@ -39,19 +39,19 @@ jobs:
       - name: Run k6
         if: steps.target.outputs.ready == 'true'
         env:
-          K6_VUS: ${{ inputs.vus || '50' }}
+          PAYNEXT_LOAD_VUS: ${{ inputs.vus || '50' }}
         run: |
-          if ! [[ "$K6_VUS" =~ ^[0-9]+$ ]]; then
-            echo "::error::vus must be a positive integer (got '$K6_VUS')"
+          if ! [[ "$PAYNEXT_LOAD_VUS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::vus must be a positive integer (got '$PAYNEXT_LOAD_VUS')"
             exit 1
           fi
-          docker run --rm -i \
+          docker run --rm -i --user "$(id -u):$(id -g)" \
             -e K6_CONFIRM_STAGING=YES \
             -e K6_BASE_URL="https://${DOMAIN}" \
-            -e K6_VUS="$K6_VUS" \
-            -e K6_TEST_EMAIL="$K6_TEST_EMAIL" \
-            -e K6_TEST_PASSWORD="$K6_TEST_PASSWORD" \
-            -e K6_RECIPIENT_WALLET="$K6_RECIPIENT_WALLET" \
+            -e PAYNEXT_LOAD_VUS="$PAYNEXT_LOAD_VUS" \
+            -e K6_TEST_EMAIL \
+            -e K6_TEST_PASSWORD \
+            -e K6_RECIPIENT_WALLET \
             -v "$PWD/tests/load:/scripts:ro" \
             -v "$PWD:/results:rw" \
             grafana/k6:0.57.0 run --summary-export=/results/k6-summary.json /scripts/k6-wallet-flow.js

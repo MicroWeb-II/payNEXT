@@ -4,7 +4,7 @@
 # Images are prebuilt and tagged with the immutable Git SHA; this file contains
 # no `build:` directives so production can never rebuild from source.
 #
-# Secrets (DB_PASSWORD, JWT_SECRET, METRICS_TOKEN, provider keys) are injected
+# Secrets (DB_PASSWORD, JWT_SECRET, PAYER_EMAIL_KEY, METRICS_TOKEN, provider keys) are injected
 # at container start from the secret manager via ops/deploy/fetch-secrets.sh.
 # No .env file is ever stored on disk in production.
 name: paynext
@@ -29,8 +29,12 @@ x-api-env: &api-env
   DB_NAME: ${DB_NAME:?DB_NAME must be set}
   DB_SSL: ${DB_SSL:-false}
   JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+  PAYER_EMAIL_KEY: ${PAYER_EMAIL_KEY:?PAYER_EMAIL_KEY must be set}
+  RECONCILIATION_ENABLED: "true"
   COOKIE_SECURE: ${COOKIE_SECURE:-true}
   METRICS_TOKEN: ${METRICS_TOKEN:-}
+  LOKI_URL: ${LOKI_URL:-}
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
 
 services:
   api-blue:
@@ -126,8 +130,13 @@ services:
     image: caddy:2.11-alpine
     restart: unless-stopped
     environment:
+      NO_PROXY: "api-blue,api-green,web-blue,web-green,localhost,127.0.0.1"
+      no_proxy: "api-blue,api-green,web-blue,web-green,localhost,127.0.0.1"
       DOMAIN: ${DOMAIN:?DOMAIN must be set}
       WWW_DOMAIN: ${WWW_DOMAIN:-}
+      TRACING_DIRECTIVE: ${TRACING_DIRECTIVE:-}
+      OTEL_SERVICE_NAME: paynext-caddy
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       API_UPSTREAM: ${API_UPSTREAM:-api-blue:3000}
       WEB_UPSTREAM: ${WEB_UPSTREAM:-web-blue:80}
     ports:

@@ -1,9 +1,22 @@
 # Roll back a release
 
-Every release is an immutable pair of images tagged with a Git SHA, so a
-rollback is just starting an older tag. Database migrations are additive and
-backward compatible within Phase 1, so the previous API image runs against
-the current schema.
+## One-time upgrade to migration 011
+
+An API built before migration 011 cannot read encrypted payment requests.
+For an existing database, rehearse the upgrade on an isolated restored copy.
+Schedule a maintenance window, block user traffic, stop old API writers and
+take a verified, protected backup before starting the upgrade. Keep the same
+`PAYER_EMAIL_KEY` across both slots and all restores of the upgraded database.
+
+Keep traffic blocked through smoke tests, payer lookup and reconciliation.
+If an automatic rollback starts an incompatible image, keep it offline.
+Before any new writes, returning to that version requires restoring the
+pre-upgrade backup. After new writes, use a compatible fix and reconcile
+the database. Restoring an older dump could lose payments.
+
+Use the normal rollback drill below only with two compatible image tags.
+For production CLI commands set `DEPLOY_STRATEGY=blue-green`. In Actions
+leave the production rollback image tag empty to select the previous release.
 
 ## Automatic rollback
 

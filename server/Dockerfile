@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 FROM node:24-alpine AS deps
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
 FROM node:24-alpine AS runtime
@@ -13,12 +13,11 @@ ARG APK_UPGRADE=true
 ARG APK_UPGRADE_CACHE_BUSTER=""
 RUN if [ "$APK_UPGRADE" = "true" ]; then : "$APK_UPGRADE_CACHE_BUSTER" && apk upgrade --no-cache; fi
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
-COPY --chown=node:node package.json package-lock.json ./
-COPY --chown=node:node src ./src
-COPY --chown=node:node openapi.yaml ./openapi.yaml
-COPY --chown=node:node openapi.json ./openapi.json
-COPY --chown=node:node migrations ./migrations
-COPY --chown=node:node scripts ./scripts
+COPY --chown=node:node server/package.json server/package-lock.json ./
+COPY --chown=node:node server/src ./src
+COPY --chown=node:node server/migrations ./migrations
+COPY --chown=node:node server/scripts ./scripts
+COPY --chown=node:node docs/openapi.yaml /docs/openapi.yaml
 # Package managers are not needed at runtime; removing them shrinks the attack surface.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg

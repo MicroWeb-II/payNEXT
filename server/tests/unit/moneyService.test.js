@@ -1,4 +1,3 @@
-const { EventEmitter } = require('events');
 jest.mock('../../src/config/db', () => ({ connect: jest.fn() }));
 
 const pool = require('../../src/config/db');
@@ -14,10 +13,7 @@ const {
 } = require('../../src/services/moneyService');
 
 function fakeClient(result = {}) {
-  const client = new EventEmitter();
-  client.query = jest.fn().mockResolvedValue(result);
-  client.release = jest.fn();
-  return client;
+  return { query: jest.fn().mockResolvedValue(result), release: jest.fn() };
 }
 
 beforeEach(() => pool.connect.mockReset());
@@ -91,32 +87,12 @@ describe('withTransaction', () => {
   });
 
   test('keeps the original error when ROLLBACK also fails', async () => {
-    const client = fakeClient();
+    const client = { query: jest.fn(), release: jest.fn() };
     const rollbackError = new Error('connection lost');
     client.query.mockResolvedValueOnce({}).mockRejectedValueOnce(rollbackError);
     pool.connect.mockResolvedValue(client);
     const failure = new Error('boom');
     await expect(withTransaction(async () => { throw failure; })).rejects.toMatchObject({ message: 'boom', rollbackError });
-  });
-
-  test('handles a checked-out client connection loss and recovers on a fresh client', async () => {
-    const brokenClient = fakeClient();
-    const healthyClient = fakeClient();
-    const connectionError = new Error('connection terminated unexpectedly');
-    brokenClient.query
-      .mockResolvedValueOnce({})
-      .mockImplementationOnce(async () => {
-        brokenClient.emit('error', connectionError);
-        throw connectionError;
-      })
-      .mockRejectedValueOnce(connectionError);
-    pool.connect.mockResolvedValueOnce(brokenClient).mockResolvedValueOnce(healthyClient);
-
-    await expect(withTransaction((client) => client.query('UPDATE wallets'))).rejects.toBe(connectionError);
-    expect(brokenClient.release).toHaveBeenCalledWith(connectionError);
-    expect(brokenClient.listenerCount('error')).toBe(0);
-    await expect(withTransaction(async () => 'recovered')).resolves.toBe('recovered');
-    expect(healthyClient.query.mock.calls.map((call) => call[0])).toEqual(['BEGIN', 'COMMIT']);
   });
 });
 

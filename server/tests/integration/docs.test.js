@@ -1,56 +1,36 @@
 const request = require('supertest');
 
-function loadAppWithEnv(env) {
-  const prevNodeEnv = process.env.NODE_ENV;
-  const prevDocs = process.env.ENABLE_API_DOCS;
-  process.env.NODE_ENV = env.NODE_ENV;
-  if (env.ENABLE_API_DOCS === undefined) {
-    delete process.env.ENABLE_API_DOCS;
-  } else {
-    process.env.ENABLE_API_DOCS = env.ENABLE_API_DOCS;
+function loadApp(deployEnv, enabled) {
+  const previous = process.env;
+  try {
+    process.env = { ...previous, NODE_ENV: 'production', DEPLOY_ENV: deployEnv, ENABLE_API_DOCS: enabled };
+    jest.resetModules();
+    return require('../../src/app');
+  } finally {
+    process.env = previous;
   }
-  jest.resetModules();
-  const app = require('../../src/app');
-  process.env.NODE_ENV = prevNodeEnv;
-  if (prevDocs === undefined) delete process.env.ENABLE_API_DOCS;
-  else process.env.ENABLE_API_DOCS = prevDocs;
-  return app;
 }
 
-describe('API docs staging-only gate', () => {
-  it('serves rendered HTML docs (no inline scripts) and packaged OpenAPI specs when ENABLE_API_DOCS=true', async () => {
-    const app = loadAppWithEnv({ NODE_ENV: 'production', ENABLE_API_DOCS: 'true' });
-
-    const html = await request(app).get('/api/v1/docs');
-    expect(html.status).toBe(200);
-    expect(html.headers['content-type']).toMatch(/text\/html/);
-    expect(html.text).toContain('payNEXT Digital Wallet API');
-    expect(html.text).toContain('/transfers');
-    expect(html.text).toContain('v1.0.0');
-    expect(html.text).toContain('<script src="/api/v1/docs.js" defer></script>');
-    expect(html.text).not.toMatch(/<script>(?!<\/script>)/i);
-
-    const yaml = await request(app).get('/api/v1/openapi.yaml');
-    expect(yaml.status).toBe(200);
-    expect(yaml.headers['content-type']).toMatch(/application\/yaml/);
+describe('staging API documentation', () => {
+  test('serves the spec and local Swagger UI assets with the existing security policy', async () => {
+    const app = loadApp('staging', 'true');
+    const html = await request(app).get('/api/v1/docs').expect(200);
+    expect(html.text).toContain('/api/v1/docs/swagger-ui-bundle.js');
+    expect(html.headers['content-security-policy']).toContain("script-src 'self'");
+    const script = await request(app).get('/api/v1/docs/init.js').expect(200);
+    expect(script.text).toContain('/api/v1/openapi.yaml');
+    await request(app).get('/api/v1/docs/swagger-ui.css').expect(200);
+    await request(app).get('/api/v1/docs/swagger-ui-bundle.js').expect(200);
+    const yaml = await request(app).get('/api/v1/openapi.yaml').expect(200);
     expect(yaml.text).toContain('openapi: 3.0.3');
-
-    const json = await request(app).get('/api/v1/openapi.json');
-    expect(json.status).toBe(200);
-    expect(json.headers['content-type']).toMatch(/application\/json/);
-    expect(json.body.openapi).toBe('3.0.3');
-
-    const js = await request(app).get('/api/v1/docs.js');
-    expect(js.status).toBe(200);
-    expect(js.headers['content-type']).toMatch(/application\/javascript/);
   });
 
-  it('returns 404 for docs and spec routes in production config by default', async () => {
-    const app = loadAppWithEnv({ NODE_ENV: 'production', ENABLE_API_DOCS: undefined });
-
-    expect((await request(app).get('/api/v1/docs')).status).toBe(404);
-    expect((await request(app).get('/api/v1/openapi.yaml')).status).toBe(404);
-    expect((await request(app).get('/api/v1/openapi.json')).status).toBe(404);
-    expect((await request(app).get('/api/v1/docs.js')).status).toBe(404);
-  });
+  test.each([['production', 'true'], ['production', 'false'], ['staging', 'false']])(
+    'hides docs in %s when ENABLE_API_DOCS=%s', async (env, enabled) => {
+      const app = loadApp(env, enabled);
+      for (const route of ['/docs', '/docs/init.js', '/docs/swagger-ui-bundle.js', '/openapi.yaml']) {
+        await request(app).get('/api/v1' + route).expect(404);
+      }
+    },
+  );
 });
