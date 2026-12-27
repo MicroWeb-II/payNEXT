@@ -54,3 +54,18 @@ docker start "$api"
 
 Check for exit code 0 and the log message
 `HTTP server closed and database pool drained`.
+
+## External Uptime Monitoring & Alert Routing
+
+External synthetic checks live in
+[`ops/monitoring/uptime-monitors.yml`](../../ops/monitoring/uptime-monitors.yml)
+and Alertmanager routing lives in
+[`ops/monitoring/alertmanager.yml`](../../ops/monitoring/alertmanager.yml):
+
+- **`paynext-liveness`**: `GET https://<domain>/healthz` every 60 seconds (expects HTTP 200).
+- **`paynext-api-readiness`**: `GET https://<domain>/api/v1/health` every 60 seconds (expects HTTP 200 and `"database":"ok"`).
+- **Routing**:
+  - `ReadinessFailed`, `LedgerDiscrepancy`, and `ReconciliationMismatches` route immediately to PagerDuty (`pagerduty-oncall`).
+  - Latency/error-rate/pool warnings route to Slack `#paynext-alerts` (`slack-alerts`).
+- **Credentials**: Store `UPTIMEROBOT_API_KEY`, `PAGERDUTY_ROUTING_KEY`, `SLACK_ALERTS_WEBHOOK_URL`, and `ONCALL_ALERT_EMAIL` in your secret manager or CI environment — never commit real tokens.
+- See [on-call.md](on-call.md) for escalation timelines and shift handoff.
