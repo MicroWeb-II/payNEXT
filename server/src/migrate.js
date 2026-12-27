@@ -3,6 +3,7 @@ const { runner } = require('node-pg-migrate');
 const { builtInLoaders } = require('node-pg-migrate/migrationLoader');
 const pool = require('./config/db');
 const logger = require('./observability/logger');
+const payerEmail = require('./lib/payerEmail');
 
 // Some development databases already ran the same opening entries as 007.
 // Keep their recorded order without rewriting history or posting a second time.
@@ -22,9 +23,10 @@ async function loadMigrations(client, files) {
  * so concurrent API replicas starting together cannot race each other.
  */
 async function migrate() {
+  payerEmail.checkKey();
   const client = await pool.connect();
   try {
-    return await runner({
+    const applied = await runner({
       dbClient: client,
       dir: path.resolve(__dirname, '../migrations'),
       migrationLoaderStrategies: [
@@ -35,6 +37,10 @@ async function migrate() {
       migrationsTable: 'pgmigrations',
       log: (message) => logger.info({ component: 'migrations' }, message),
     });
+    // A lost or accidentally changed key must not silently hide pending requests.
+    const sample = await client.query('SELECT id, payer_email FROM payment_requests WHERE payer_email IS NOT NULL LIMIT 1');
+    if (sample.rowCount) payerEmail.open(sample.rows[0].payer_email, sample.rows[0].id);
+    return applied;
   } finally {
     client.release();
   }

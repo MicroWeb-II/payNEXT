@@ -2,6 +2,7 @@ const { defineConfig } = require('@playwright/test');
 
 const apiEnv = {
   NODE_ENV: 'test',
+  PAYER_EMAIL_KEY: process.env.PAYER_EMAIL_KEY || require('node:crypto').randomBytes(32).toString('hex'),
   DEPLOY_ENV: 'staging',
   ENABLE_API_DOCS: 'true',
   LOG_LEVEL: process.env.LOG_LEVEL || 'warn',

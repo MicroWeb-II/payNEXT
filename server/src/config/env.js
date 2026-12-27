@@ -42,6 +42,7 @@ const config = {
   nodeEnv,
   isProduction,
   isTest,
+  payerEmailKey: process.env.PAYER_EMAIL_KEY,
   port: int('PORT', 3000),
   logLevel: process.env.LOG_LEVEL || (isTest ? 'silent' : 'info'),
   tracesEndpoint: process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
