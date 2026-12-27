@@ -1,11 +1,9 @@
-# DOMAIN and WWW_DOMAIN come from the host's .env (see .env.example).
-# Caddy obtains and renews Let's Encrypt certificates automatically and
-# redirects HTTP to HTTPS.
+# DOMAIN and WWW_DOMAIN come from environment interpolation (see .env.example).
+# Active API/web upstreams are imported from /etc/caddy/upstreams/*.caddy so
+# blue-green deployments switch traffic atomically with zero downtime.
 {$DOMAIN} {$WWW_DOMAIN} {
 	encode zstd gzip
 
-	# Headers common to every response; the web and API containers add
-	# their own content-specific headers (CSP, frame options, ...).
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		-Server
@@ -30,15 +28,10 @@
 	@backend path /api/* /healthz
 	handle @backend {
 		{$TRACING_DIRECTIVE}
-		reverse_proxy {$API_UPSTREAM:api:3000} {
-			lb_try_duration 2s
-			lb_try_interval 250ms
-			health_uri /healthz
-			health_interval 10s
-		}
+		import /etc/caddy/upstreams/api.caddy
 	}
 
 	handle {
-		reverse_proxy {$WEB_UPSTREAM:web:80}
+		import /etc/caddy/upstreams/web.caddy
 	}
 }

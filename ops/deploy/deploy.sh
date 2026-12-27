@@ -129,11 +129,53 @@ ensure_images() {
 }
 
 render_caddyfile() {
-  local env_name="$1" api_up="$2" web_up="$3"
+  local env_name="$1"
   if [[ -x ops/caddy/render-caddyfile.sh && -f Caddyfile.template ]]; then
-    ENVIRONMENT="$env_name" API_UPSTREAM="$api_up" WEB_UPSTREAM="$web_up" \
-      ./ops/caddy/render-caddyfile.sh Caddyfile || return 1
+    ENVIRONMENT="$env_name" ./ops/caddy/render-caddyfile.sh Caddyfile || return 1
   fi
+}
+
+write_upstream_snippets() {
+  local api_up="$1" web_up="$2"
+  local dir="ops/caddy/upstreams"
+  mkdir -p "$dir"
+  cat > "${dir}/api.caddy.tmp" <<EOF
+reverse_proxy ${api_up} {
+	lb_try_duration 2s
+	lb_try_interval 250ms
+	health_uri /healthz
+	health_interval 10s
+}
+EOF
+  cat > "${dir}/web.caddy.tmp" <<EOF
+reverse_proxy ${web_up}
+EOF
+  mv "${dir}/api.caddy.tmp" "${dir}/api.caddy"
+  mv "${dir}/web.caddy.tmp" "${dir}/web.caddy"
+}
+
+write_state_json() {
+  local cur prev aslot pslot drain
+  cur="$(current)"
+  prev="$(previous)"
+  aslot="$(active_slot)"
+  pslot="$(previous_slot)"
+  drain="$(pending_drain_slot)"
+  python3 - "$STATE_DIR/state.json.tmp" "$cur" "$prev" "$aslot" "$pslot" "$drain" <<'PY'
+import json, sys, datetime
+out, cur, prev, aslot, pslot, drain = sys.argv[1:7]
+with open(out, "w", encoding="utf-8") as f:
+    json.dump({
+        "current_tag": cur or None,
+        "previous_tag": prev or None,
+        "active_slot": aslot or None,
+        "previous_slot": pslot or None,
+        "pending_drain_slot": drain or None,
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }, f, indent=2)
+    f.write("\n")
+PY
+  mv "$STATE_DIR/state.json.tmp" "$STATE_DIR/state.json"
 }
 
 # Start a rolling release (staging / single-slot).
@@ -143,7 +185,8 @@ start_release() {
   set_env_tag "$tag" || return 1
   prepare_dirs || return 1
   ensure_images "$tag" || return 1
-  render_caddyfile "${ENVIRONMENT:-staging}" "api:3000" "web:80" || return 1
+  write_upstream_snippets "api:3000" "web:80" || return 1
+  render_caddyfile "${ENVIRONMENT:-staging}" || return 1
   log "starting $tag"
   IMAGE_TAG="$tag" docker compose -f "$COMPOSE_FILE" up -d --no-build --remove-orphans || { log "docker compose up failed for $tag"; return 1; }
   docker compose -f "$COMPOSE_FILE" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
@@ -155,17 +198,16 @@ switch_caddy_upstream() {
   local slot="$1"
   set_env_var "API_UPSTREAM" "api-${slot}:3000"
   set_env_var "WEB_UPSTREAM" "web-${slot}:80"
-  render_caddyfile "${ENVIRONMENT:-production}" "api-${slot}:3000" "web-${slot}:80" || return 1
+  write_upstream_snippets "api-${slot}:3000" "web-${slot}:80" || return 1
+  render_caddyfile "${ENVIRONMENT:-production}" || return 1
   log "switching Caddy upstream to slot '$slot' (api-${slot}:3000, web-${slot}:80)"
   if [[ -n "$(docker compose -f "$COMPOSE_FILE" ps -q caddy 2>/dev/null || true)" ]]; then
     docker compose -f "$COMPOSE_FILE" exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
       || { log "Caddyfile validation failed for slot $slot"; return 1; }
     docker compose -f "$COMPOSE_FILE" exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 \
-      || API_UPSTREAM="api-${slot}:3000" WEB_UPSTREAM="web-${slot}:80" \
-        docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps caddy || return 1
+      || { log "Caddy reload failed for slot $slot"; return 1; }
   else
-    API_UPSTREAM="api-${slot}:3000" WEB_UPSTREAM="web-${slot}:80" \
-      docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps caddy || return 1
+    docker compose -f "$COMPOSE_FILE" up -d --no-build --no-deps caddy || return 1
   fi
 }
 
@@ -192,6 +234,13 @@ start_blue_green_release() {
 
   # Ensure shared infrastructure (db, backup, caddy) is up without touching old slot.
   docker compose -f "$COMPOSE_FILE" up -d --no-build db backup caddy || return 1
+
+  # Run backward-compatible expand-contract migrations before starting the new slot.
+  if [[ "${SKIP_MIGRATIONS:-false}" != "true" ]]; then
+    log "running database migrations using slot '$new_slot' image ($tag)"
+    docker compose -f "$COMPOSE_FILE" --profile "$new_slot" run --rm --no-deps \
+      "api-${new_slot}" node src/migrate.js || { log "database migration failed for $tag"; return 1; }
+  fi
 
   log "starting slot '$new_slot' with $tag alongside '${old_slot:-none}'"
   docker compose -f "$COMPOSE_FILE" --profile "$new_slot" up -d --no-build --no-deps \
@@ -245,6 +294,7 @@ cmd_deploy_blue_green() {
       echo "$tag" > "$STATE_DIR/current"
     fi
     echo "$(date -u +%FT%TZ) deploy-bg $tag slot=$new_slot (previous: ${old:-none} slot=${old_slot:-none})" >> "$STATE_DIR/history"
+    write_state_json
     [[ "${DEFER_DRAIN:-false}" == "true" ]] || prune_images
     log "deployed $tag on slot '$new_slot'"
     return 0
@@ -292,6 +342,7 @@ cmd_drain() {
     drain_slot "$slot"
     rm -f "$STATE_DIR/pending_drain_slot"
   fi
+  write_state_json
   prune_images
 }
 
@@ -322,6 +373,7 @@ cmd_rollback() {
   echo "$target" > "$STATE_DIR/current"
   [[ -n "$old" && "$old" != "$target" ]] && echo "$old" > "$STATE_DIR/previous"
   echo "$(date -u +%FT%TZ) rollback ${old:-none} -> $target" >> "$STATE_DIR/history"
+  write_state_json
   log "now running $target"
 }
 
