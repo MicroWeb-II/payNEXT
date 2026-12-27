@@ -38,11 +38,17 @@ jobs:
 
       - name: Run k6
         if: steps.target.outputs.ready == 'true'
+        env:
+          K6_VUS: ${{ inputs.vus || '50' }}
         run: |
+          if ! [[ "$K6_VUS" =~ ^[0-9]+$ ]]; then
+            echo "::error::vus must be a positive integer (got '$K6_VUS')"
+            exit 1
+          fi
           docker run --rm -i \
             -e K6_CONFIRM_STAGING=YES \
             -e K6_BASE_URL="https://${DOMAIN}" \
-            -e K6_VUS="${{ inputs.vus || '50' }}" \
+            -e K6_VUS="$K6_VUS" \
             -e K6_TEST_EMAIL="$K6_TEST_EMAIL" \
             -e K6_TEST_PASSWORD="$K6_TEST_PASSWORD" \
             -e K6_RECIPIENT_WALLET="$K6_RECIPIENT_WALLET" \
