@@ -31,9 +31,9 @@ async function reconcileLedger(db = pool) {
     duplicate_idempotency AS (
       SELECT COUNT(*)::int AS cnt
         FROM (
-          SELECT user_id, key
+          SELECT idempotency_key, user_id, endpoint
             FROM idempotency_keys
-           GROUP BY user_id, key
+           GROUP BY idempotency_key, user_id, endpoint
           HAVING COUNT(*) > 1
         ) dup
     )
