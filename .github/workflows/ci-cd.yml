@@ -86,10 +86,16 @@ jobs:
       - name: Shell scripts pass ShellCheck
         run: shellcheck -x ops/deploy/*.sh ops/secrets/*.sh ops/backup/*.sh ops/postgres/*.sh ops/caddy/*.sh tests/chaos/*.sh
 
-      - name: Prometheus alert rules and route selectors
+      - name: Prometheus, Alertmanager config and alert rules
         run: |
+          docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
           docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /etc/prometheus/alerts.yml
           docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /etc/prometheus/alerts.test.yml
+          tmp_sec="$(mktemp -d)"
+          echo "https://hooks.slack.example/test" > "$tmp_sec/slack_alerts_webhook_url"
+          echo "test-routing-key" > "$tmp_sec/pagerduty_routing_key"
+          docker run --rm -v "$PWD/ops/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" -v "$tmp_sec:/run/secrets:ro" --entrypoint /bin/amtool prom/alertmanager:v0.28.1 check-config /etc/alertmanager/alertmanager.yml
+          rm -rf "$tmp_sec"
 
       - name: Client scripts parse
         run: for f in $(find client/public/js -name '*.js'); do node --check "$f"; done
