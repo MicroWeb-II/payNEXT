@@ -122,8 +122,12 @@ Future payment integrations implement `topUp({ amount, currency, idempotencyKey,
 
 ## 🔄 Branches and delivery
 
-Work happens on `devs`, is merged into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>`, deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production is promoted by hand with the **Deploy** workflow.
+Work happens on `devs`, is merged into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>` (recording image digests), deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production **never** runs automatically on push to `main`: promote a staging-verified SHA manually via **Actions → Deploy → Run workflow** (`environment: production`), which passes the `pre-deploy-gate` (CI tests, security scans, GitHub Deployments API staging check), waits for required-reviewer approval on the `production` environment, pulls secrets in memory via `ops/secrets/fetch-secrets.sh`, and executes a zero-downtime blue-green deployment (`docker-compose.blue-green.yml`) with atomic Caddy upstream switching (`/etc/caddy/upstreams/{api,web}.caddy`) and automatic rollback.
 
-Operational procedures live in [`docs/runbooks`](docs/runbooks/README.md): staging setup, rollback, database restore and incident response. Security details are in [SECURITY.md](SECURITY.md).
+- **API spec**: [`docs/openapi.yaml`](docs/openapi.yaml) (served at `/api/v1/docs` only when `ENABLE_API_DOCS=true`; `404` in production)
+- **User docs**: [`docs/user/`](docs/user/README.md) (FAQ, support contact, wallet recovery)
+- **Launch readiness**: [`docs/launch-readiness.md`](docs/launch-readiness.md) and `.github/ISSUE_TEMPLATE/go-no-go-review.md`
+- **Operational runbooks**: [`docs/runbooks/`](docs/runbooks/README.md) (staging/production deploy, secrets management, rollback, database restore, monitoring, load & chaos testing, incident response, on-call escalation)
+- **Security**: [SECURITY.md](SECURITY.md) and [docs/security/review-2026-12.md](docs/security/review-2026-12.md)
 
 payNEXT - Powering Your Next Move. Next Generation Digital Wallet.
