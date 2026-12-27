@@ -25,6 +25,14 @@ services:
     image: prom/blackbox-exporter:v0.27.0
     volumes:
       - ./ops/monitoring/probe.yml:/etc/blackbox_exporter/config.yml:ro
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=
+    volumes:
+      - ./ops/monitoring/alertmanager-local.yml:/etc/alertmanager/alertmanager.yml:ro
   prometheus:
     image: prom/prometheus:v3.5.0
     volumes:
@@ -32,6 +40,7 @@ services:
       - ./ops/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
     environment:
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      NO_PROXY: "alertmanager,api,probe,localhost,127.0.0.1"
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |

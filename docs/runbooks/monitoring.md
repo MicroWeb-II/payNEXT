@@ -15,7 +15,7 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml ps
 ```
 
 Open Grafana on port 3030 of the Docker host's loopback interface. Sign in
-as `admin` with the password set above. Prometheus, Loki and Jaeger stay on
+as `admin` with the password set above. Prometheus, Alertmanager, Loki and Jaeger stay on
 the Compose network. Use this stack with test data. It has no external
 notification channel or long-term retention configuration.
 
@@ -57,15 +57,24 @@ Check for exit code 0 and the log message
 
 ## External Uptime Monitoring & Alert Routing
 
-External synthetic checks live in
-[`ops/monitoring/uptime-monitors.yml`](../../ops/monitoring/uptime-monitors.yml)
-and Alertmanager routing lives in
-[`ops/monitoring/alertmanager.yml`](../../ops/monitoring/alertmanager.yml):
+Prometheus sends alerts to `alertmanager:9093` on the Compose network.
+The default local receiver sends no notifications. To enable delivery on an
+approved monitoring host, inject `SLACK_ALERTS_WEBHOOK_URL` and
+`PAGERDUTY_ROUTING_KEY` into the shell from the secret manager. Compose
+mounts them under `/run/secrets` for Alertmanager only.
 
-- **`paynext-liveness`**: `GET https://<domain>/healthz` every 60 seconds (expects HTTP 200).
-- **`paynext-api-readiness`**: `GET https://<domain>/api/v1/health` every 60 seconds (expects HTTP 200 and `"database":"ok"`).
-- **Routing**:
-  - `ReadinessFailed`, `LedgerDiscrepancy`, and `ReconciliationMismatches` route immediately to PagerDuty (`pagerduty-oncall`).
-  - Latency/error-rate/pool warnings route to Slack `#paynext-alerts` (`slack-alerts`).
-- **Credentials**: Store `UPTIMEROBOT_API_KEY`, `PAGERDUTY_ROUTING_KEY`, `SLACK_ALERTS_WEBHOOK_URL`, and `ONCALL_ALERT_EMAIL` in your secret manager or CI environment — never commit real tokens.
-- See [on-call.md](on-call.md) for escalation timelines and shift handoff.
+```sh
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml \
+  -f docker-compose.alerts.yml up -d alertmanager prometheus
+```
+
+The [routing configuration](../../ops/monitoring/alertmanager.yml) sends
+readiness failures and reconciliation alerts to PagerDuty. Other alerts
+go to Slack in `#paynext-alerts`. During an approved test window, confirm
+both a test notification and its resolution with the [on-call team](on-call.md).
+Record the receipt times before signing off.
+
+Configure the external provider using the [uptime monitor settings](../../ops/monitoring/uptime-monitors.yml).
+Set the deployment hostname and actual contact IDs there. Verify that
+`/healthz` is checked every minute and that `/api/v1/health` reports
+`"database":"ok"`. Starting the local stack does not provision external checks.

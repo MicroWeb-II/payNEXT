@@ -77,6 +77,11 @@ jobs:
           docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /etc/prometheus/alerts.yml
           docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /etc/prometheus/alerts.test.yml
 
+      - name: Check Prometheus and Alertmanager configuration
+        run: |
+          docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/ops/monitoring:/config:ro" --entrypoint /bin/amtool prom/alertmanager:v0.28.1 check-config /config/alertmanager.yml /config/alertmanager-local.yml
+
       - name: Client scripts parse
         run: |
           while IFS= read -r -d '' file; do
