@@ -52,6 +52,13 @@ const discrepancies = new client.Gauge({
 });
 discrepancies.set(NaN);
 
+const mismatches = new client.Gauge({
+  name: 'paynext_reconciliation_mismatches',
+  help: 'Total reconciliation mismatches (ledger diffs, negative balances, orphans, duplicate idempotency keys)',
+  registers: [register],
+});
+mismatches.set(NaN);
+
 function monitorPool(pool) {
   new client.Gauge({
     name: 'paynext_db_pool',
@@ -97,5 +104,6 @@ module.exports = {
   recordMovement,
   idempotencyLookups,
   discrepancies,
+  mismatches,
   monitorPool,
 };

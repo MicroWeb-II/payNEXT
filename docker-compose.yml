@@ -89,6 +89,26 @@ services:
         condition: service_healthy
     logging: *logging
 
+  reconcile:
+    image: ${IMAGE_REGISTRY:-paynext}/paynext-api:${IMAGE_TAG:?IMAGE_TAG must be set (Git SHA or "local")}
+    profiles: ["reconcile"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      DB_HOST: ${DB_HOST:-db}
+      DB_SSL: ${DB_SSL:-false}
+      RECONCILE_INTERVAL_SECONDS: ${RECONCILE_INTERVAL_SECONDS:-3600}
+    command:
+      - /bin/sh
+      - -ec
+      - while true; do node scripts/reconcile.js || true; sleep "$${RECONCILE_INTERVAL_SECONDS}"; done
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
   caddy:
     image: caddy:2.11-alpine
     restart: unless-stopped
