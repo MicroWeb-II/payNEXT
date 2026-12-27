@@ -97,12 +97,11 @@ docker start "$api_id"
 curl -fsS "https://${DOMAIN}/api/v1/health"
 ```
 
-While API is stopped, requests must fail closed with a gateway/service
-unavailable response (502 or 503); successful wallet operations must not be
-reported. Caddy retries upstream attempts for up to two seconds, then returns
-an unavailable response if the API remains down. After restart, readiness
-must return to 200 and wallet/ledger reconciliation must pass. Record the
-observed outage response and recovery time.
+While API is stopped, requests through Caddy must return HTTP 503 after the
+two-second upstream retry window; successful wallet operations must not be
+reported. The Caddy error handler maps an exhausted upstream 502 to 503. After
+restart, readiness must return to 200 and wallet/ledger reconciliation must
+pass. Record the observed outage response and recovery time.
 
 ## Scratch restore
 

@@ -55,6 +55,11 @@ jobs:
       - name: Shell scripts pass ShellCheck
         run: shellcheck -x ops/deploy/*.sh ops/backup/*.sh ops/postgres/*.sh
 
+      - name: Prometheus alert rules and route selectors
+        run: |
+          docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /etc/prometheus/alerts.yml
+          docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /etc/prometheus/alerts.test.yml
+
       - name: Client scripts parse
         run: for f in $(find client/public/js -name '*.js'); do node --check "$f"; done
 
