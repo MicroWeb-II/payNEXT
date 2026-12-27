@@ -7,6 +7,7 @@
 const pool = require('../config/db');
 const config = require('../config/env');
 const { ApiError } = require('../lib/errors');
+const logger = require('../observability/logger');
 
 const RETRYABLE_PG_CODES = new Set(['40001', '40P01']); // serialization_failure, deadlock_detected
 const AMOUNT_PATTERN = /^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$/;
@@ -25,20 +26,28 @@ function sleep(ms) {
 async function withTransaction(fn, { maxRetries = 3, isolationLevel } = {}) {
   for (let attempt = 0; ; attempt += 1) {
     const client = await pool.connect();
+    let connectionError;
+    const handleClientError = (error) => {
+      connectionError ||= error;
+      logger.error({ err: error }, 'Checked-out PostgreSQL client connection failed');
+    };
+    client.on('error', handleClientError);
     try {
       await client.query(isolationLevel ? `BEGIN ISOLATION LEVEL ${isolationLevel}` : 'BEGIN');
       const result = await fn(client);
       await client.query('COMMIT');
       return result;
     } catch (error) {
+      const transactionError = connectionError || error;
       try {
         await client.query('ROLLBACK');
       } catch (rollbackError) {
-        error.rollbackError = rollbackError;
+        transactionError.rollbackError = rollbackError;
       }
-      if (attempt >= maxRetries || !RETRYABLE_PG_CODES.has(error.code)) throw error;
+      if (attempt >= maxRetries || !RETRYABLE_PG_CODES.has(transactionError.code)) throw transactionError;
     } finally {
-      client.release();
+      client.removeListener('error', handleClientError);
+      client.release(connectionError);
     }
     await sleep(10 * 2 ** attempt + Math.floor(Math.random() * 10));
   }

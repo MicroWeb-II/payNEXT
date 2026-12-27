@@ -35,7 +35,7 @@ echo "Starting scratch PostgreSQL container $name"
 docker run -d --name "$name" -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=restore_check postgres:16-alpine >/dev/null
 ready=0
 for _ in $(seq 1 60); do
-  if docker exec "$name" pg_isready -U postgres -d restore_check >/dev/null 2>&1; then
+  if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d restore_check >/dev/null 2>&1; then
     ready=1
     break
   fi
