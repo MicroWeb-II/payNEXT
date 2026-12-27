@@ -104,6 +104,10 @@ const config = {
     enabled: bool('METRICS_ENABLED', true),
     token: process.env.METRICS_TOKEN || '',
   },
+
+  docs: {
+    enabled: bool('ENABLE_API_DOCS', !isProduction),
+  },
 };
 
 /**
