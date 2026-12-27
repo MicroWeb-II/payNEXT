@@ -79,11 +79,11 @@ jobs:
               "Unit and integration tests",
               "Browser smoke test",
               "Dependency audit",
+              "Semgrep security analysis",
               "Build and scan api image",
               "Build and scan web image",
               "Deploy to staging",
           ]
-          optional_security = ["Semgrep security analysis"]
           by_name = {}
           for run in runs:
               name = run["name"]
@@ -100,12 +100,6 @@ jobs:
               lines.append(f"| `{req}` | `{state}` |")
               if not ok:
                   missing_or_failed.append(f"{req} ({state})")
-          for opt in optional_security:
-              r = by_name.get(opt)
-              state = f"{r.get('status')}/{r.get('conclusion')}" if r else "not-reported"
-              lines.append(f"| `{opt}` | `{state}` |")
-              if r and r.get("status") == "completed" and r.get("conclusion") not in ("success", "skipped", "neutral"):
-                  missing_or_failed.append(f"{opt} ({state})")
           lines.append(f"| `Staging deployment (Deployments API)` | `{dep_state}` |")
           if dep_state not in ("success",):
               missing_or_failed.append(f"staging deployment ({dep_state})")
