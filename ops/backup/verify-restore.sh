@@ -33,10 +33,19 @@ trap cleanup EXIT
 
 echo "Starting scratch PostgreSQL container $name"
 docker run -d --name "$name" -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=restore_check postgres:16-alpine >/dev/null
+ready=0
 for _ in $(seq 1 60); do
-  docker exec "$name" pg_isready -U postgres -d restore_check >/dev/null 2>&1 && break
+  if docker exec "$name" pg_isready -U postgres -d restore_check >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
   sleep 1
 done
+if [[ "$ready" != "1" ]]; then
+  echo "Scratch PostgreSQL did not become ready within 60 seconds." >&2
+  docker logs --tail 50 "$name" >&2 || true
+  exit 1
+fi
 
 echo "Restoring $(basename "$dump")"
 docker exec -i "$name" pg_restore --no-owner --exit-on-error -U postgres -d restore_check < "$dump"

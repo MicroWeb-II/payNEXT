@@ -47,19 +47,22 @@ function createIdempotencyMiddleware({ required = false } = {}) {
       return res.status(409).json({ success: false, error: 'Idempotency-Key was already used with a different request' });
     }
     if (claim.state === 'processing') {
-      res.set('Retry-After', '1');
+      res.set('Retry-After', String(claim.retryAfter || 1));
       return res.status(409).json({ success: false, error: 'A request with this Idempotency-Key is still being processed' });
     }
     if (claim.state === 'replay') {
       return res.status(claim.status).set('Idempotent-Replayed', 'true').json(claim.body);
     }
+    req.idempotencyClaim = { id: claim.id, processingToken: claim.processingToken };
 
     const sendJson = res.json.bind(res);
     res.json = (body) => {
       res.json = sendJson;
-      const persist = res.statusCode >= 500
-        ? idempotencyStore.remove(userId, key, endpoint)
-        : idempotencyStore.complete(userId, key, endpoint, res.statusCode, body);
+      const persist = req.idempotencyClaim.completed
+        ? Promise.resolve()
+        : res.statusCode >= 500
+          ? idempotencyStore.remove(userId, key, endpoint, req.idempotencyClaim)
+          : idempotencyStore.complete(userId, key, endpoint, res.statusCode, body, req.idempotencyClaim);
       persist
         .catch((error) => req.log?.error({ err: error }, 'Failed to persist idempotent response'))
         .finally(() => sendJson(body));
