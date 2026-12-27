@@ -62,6 +62,19 @@ jobs:
           print(f"OpenAPI valid: {len(spec['paths'])} paths")
           PY
 
+      - name: Test deployment checks and staging scripts offline
+        run: |
+          python3 -m unittest ops/deploy/test_pre_deploy_gate.py -v
+          node tests/load/test-k6-contract.mjs
+          bash tests/chaos/test-api-failure.sh
+
+      - name: Check user documentation for placeholder email addresses
+        run: |
+          if grep -rnE '[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)*example\.com' docs/user/; then
+            echo "::error::Remove placeholder support addresses from docs/user/"
+            exit 1
+          fi
+
       - name: Docker Compose file is valid
         run: |
           cp .env.example .env
