@@ -152,3 +152,20 @@ test('replays count as hits without doubling the top-up volume', async () => {
   expect(text).toContain('paynext_idempotency_lookups_total{result="hit"} 1');
   expect(text).toContain('paynext_idempotency_lookups_total{result="miss"} 1');
 });
+
+test('a dropped transaction connection rolls back and the pool recovers', async () => {
+  const { withTransaction, debit } = require('../../src/services/moneyService');
+  const user = await register();
+  await topUp(user, '7.50');
+
+  await expect(withTransaction(async (client) => {
+    await debit(client, user.wallet.id, '1.00');
+    const pending = client.query('SELECT pg_sleep(1)');
+    client.connection.stream.destroy();
+    await pending;
+  })).rejects.toThrow(/connection terminated/i);
+
+  expect(await balance(user)).toBe('7.50');
+  await topUp(user, '1.00');
+  expect(await balance(user)).toBe('8.50');
+});
