@@ -28,5 +28,5 @@ jobs:
         if: failure()
         run: |
           if [ -s "$RUNNER_TEMP/semgrep.json" ]; then
-            jq -r '.results[] | "::error file=\(.path | @uri),line=\(.start.line)::\(.check_id | @uri)"' "$RUNNER_TEMP/semgrep.json"
+            jq -r '.results[] | "::error file=\(.path | split("/") | map(@uri) | join("/")),line=\(.start.line)::\(.check_id | @uri)"' "$RUNNER_TEMP/semgrep.json"
           fi

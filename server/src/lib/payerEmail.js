@@ -21,7 +21,7 @@ function lookup(email) {
 
 function seal(email, id) {
   const nonce = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', derive('storage'), nonce);
+  const cipher = createCipheriv('aes-256-gcm', derive('storage'), nonce, { authTagLength: 16 });
   cipher.setAAD(Buffer.from(id));
   const encrypted = Buffer.concat([cipher.update(email, 'utf8'), cipher.final()]);
   return 'v1:' + Buffer.concat([nonce, cipher.getAuthTag(), encrypted]).toString('base64');
@@ -30,7 +30,7 @@ function seal(email, id) {
 function open(value, id) {
   if (!value.startsWith('v1:')) throw new Error('Unsupported payer email format');
   const bytes = Buffer.from(value.slice(3), 'base64');
-  const cipher = createDecipheriv('aes-256-gcm', derive('storage'), bytes.subarray(0, 12));
+  const cipher = createDecipheriv('aes-256-gcm', derive('storage'), bytes.subarray(0, 12), { authTagLength: 16 });
   cipher.setAAD(Buffer.from(id));
   cipher.setAuthTag(bytes.subarray(12, 28));
   return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString('utf8');

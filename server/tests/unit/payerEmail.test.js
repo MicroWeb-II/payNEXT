@@ -19,5 +19,7 @@ test('only the original request can read its protected payer address', () => {
   expect(email.open(sealed, 'first')).toBe(address);
   expect(() => email.open(sealed, 'second')).toThrow();
   expect(() => email.open(address, 'first')).toThrow();
+  const truncated = Buffer.from(sealed.slice(3), 'base64').subarray(0, 24);
+  expect(() => email.open('v1:' + truncated.toString('base64'), 'first')).toThrow();
   expect(email.lookup(' PAYER@example.com ')).toBe(email.lookup(address));
 });
