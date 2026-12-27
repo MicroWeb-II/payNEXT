@@ -1,5 +1,8 @@
 # Incident response
 
+For escalation targets, Slack/PagerDuty channels, and shift handoff steps, see
+[on-call.md](on-call.md).
+
 ## Severity
 
 | Level | Examples | Response |
