@@ -116,6 +116,8 @@ services:
     image: caddy:2.11-alpine
     restart: unless-stopped
     environment:
+      NO_PROXY: "api,web,localhost,127.0.0.1"
+      no_proxy: "api,web,localhost,127.0.0.1"
       DOMAIN: ${DOMAIN:?DOMAIN must be set}
       WWW_DOMAIN: ${WWW_DOMAIN:-}
     ports:
