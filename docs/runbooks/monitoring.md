@@ -1,5 +1,11 @@
 # Local monitoring
 
+The service objectives are 99.9% monthly availability, wallet read p95 below
+300 ms, transfer p95 below 500 ms, and a service error rate below 0.5%. The
+100-user staging acceptance run additionally requires zero 5xx responses. See
+[load-and-resilience.md](load-and-resilience.md) for the measurement and test
+procedure.
+
 Start with the project's local `.env` and Docker Compose setup. Set
 `GRAFANA_PASSWORD` in the shell before running these commands.
 
@@ -26,9 +32,10 @@ notification channel or long-term retention configuration.
   search Jaeger for `paynext-caddy` to see the API and PostgreSQL spans.
 
 Prometheus scrapes every 15 seconds. Use `ALERTS{alertstate="firing"}` in
-Explore to see active alerts. A 5xx rate above 1% or p95 above 500 ms must
-persist for five minutes. Pool usage above 80%, a nonzero discrepancy count
-and failed readiness checks alert at the next evaluation.
+Explore to see active alerts. An API error rate above 0.5%, wallet-read p95
+above 300 ms, or transfer p95 above 500 ms must persist for five minutes.
+Pool usage above 80%, a nonzero discrepancy count and failed readiness checks
+alert at the next evaluation.
 
 ## Check readiness and shutdown
 
