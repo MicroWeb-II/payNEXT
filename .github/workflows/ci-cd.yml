@@ -30,20 +30,37 @@ jobs:
         run: |
           for f in docker-compose.yml docker-compose.blue-green.yml Caddyfile Caddyfile.template .env.example \
                    client/Dockerfile client/nginx.conf server/Dockerfile server/migrations/001_init.js \
-                   ops/deploy/deploy.sh ops/deploy/fetch-secrets.sh ops/caddy/render-caddyfile.sh; do
+                   ops/deploy/deploy.sh ops/deploy/fetch-secrets.sh ops/secrets/fetch-secrets.sh \
+                   ops/secrets/entrypoint.sh ops/caddy/render-caddyfile.sh \
+                   ops/caddy/upstreams/api.caddy ops/caddy/upstreams/web.caddy \
+                   docs/openapi.yaml; do
             test -f "$f" || { echo "::error file=$f::missing"; exit 1; }
           done
 
-      - name: Caddyfile template renders for staging and production
+      - name: Caddyfile template renders and validates for staging and production
         run: |
           ENVIRONMENT=staging DOMAIN=staging.example.com ./ops/caddy/render-caddyfile.sh /tmp/Caddyfile.staging
           grep -q 'staging.example.com' /tmp/Caddyfile.staging
-          grep -q 'reverse_proxy api:3000' /tmp/Caddyfile.staging
-          ENVIRONMENT=production DOMAIN=paynext.example.com API_UPSTREAM=api-green:3000 WEB_UPSTREAM=web-green:80 ./ops/caddy/render-caddyfile.sh /tmp/Caddyfile.prod
+          grep -q 'import /etc/caddy/upstreams/api.caddy' /tmp/Caddyfile.staging
+          ENVIRONMENT=production DOMAIN=paynext.example.com ./ops/caddy/render-caddyfile.sh /tmp/Caddyfile.prod
           grep -q 'paynext.example.com' /tmp/Caddyfile.prod
-          grep -q 'reverse_proxy api-green:3000' /tmp/Caddyfile.prod
-          grep -q 'reverse_proxy web-green:80' /tmp/Caddyfile.prod
+          grep -q 'import /etc/caddy/upstreams/api.caddy' /tmp/Caddyfile.prod
+          grep -q 'import /etc/caddy/upstreams/web.caddy' /tmp/Caddyfile.prod
+          docker run --rm -e TRACING_DIRECTIVE="" -v /tmp/Caddyfile.staging:/etc/caddy/Caddyfile:ro -v "$PWD/ops/caddy/upstreams:/etc/caddy/upstreams:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm -e TRACING_DIRECTIVE="" -v /tmp/Caddyfile.prod:/etc/caddy/Caddyfile:ro -v "$PWD/ops/caddy/upstreams:/etc/caddy/upstreams:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           rm -f /tmp/Caddyfile.staging /tmp/Caddyfile.prod
+
+      - name: Validate OpenAPI spec
+        run: |
+          python3 - <<'PY'
+          import yaml
+          with open("docs/openapi.yaml", "r", encoding="utf-8") as f:
+              spec = yaml.safe_load(f)
+          assert str(spec.get("openapi", "")).startswith("3.0."), "openapi must be 3.0.x"
+          assert spec.get("info", {}).get("title"), "missing info.title"
+          assert "/health" in spec.get("paths", {}), "missing /health path"
+          print(f"OpenAPI valid: {len(spec['paths'])} paths")
+          PY
 
       - name: Docker Compose file is valid
         run: |
@@ -53,7 +70,7 @@ jobs:
           rm .env
 
       - name: Shell scripts pass ShellCheck
-        run: shellcheck -x ops/deploy/*.sh ops/backup/*.sh ops/postgres/*.sh
+        run: shellcheck -x ops/deploy/*.sh ops/secrets/*.sh ops/backup/*.sh ops/postgres/*.sh ops/caddy/*.sh tests/chaos/*.sh
 
       - name: Prometheus alert rules and route selectors
         run: |
@@ -238,7 +255,19 @@ jobs:
             echo "::warning::push attempt $attempt failed; retrying"
             sleep $((attempt * 10))
           done
+          digest="$(docker inspect --format='{{index .RepoDigests 0}}' "${{ steps.meta.outputs.ref }}" || true)"
           echo "Published \`${{ steps.meta.outputs.ref }}\`" >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$digest" ] && echo "Digest: \`${digest}\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '{"component":"%s","tag":"%s","ref":"%s","digest":"%s"}\n' \
+            "${{ matrix.component }}" "${GITHUB_SHA}" "${{ steps.meta.outputs.ref }}" "$digest" \
+            > "digest-${{ matrix.component }}.json"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: image-digest-${{ matrix.component }}-${{ github.sha }}
+          path: digest-${{ matrix.component }}.json
+          retention-days: 30
 
   deploy-staging:
     name: Deploy to staging
@@ -248,6 +277,7 @@ jobs:
       contents: read
       packages: read
       checks: read
+      deployments: read
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
@@ -264,6 +294,11 @@ jobs:
       - name: Verify all tests, security scans, and staging checks passed
         run: |
           failed=0
+          {
+            echo "### Pre-deploy gate summary"
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
           for check in \
             "validate:${{ needs.validate.result }}" \
             "test:${{ needs.test.result }}" \
@@ -273,7 +308,7 @@ jobs:
             "deploy-staging:${{ needs.deploy-staging.result }}"; do
             name="${check%%:*}"
             result="${check#*:}"
-            echo "Gate check ${name}: ${result}"
+            echo "| \`${name}\` | \`${result}\` |" >> "$GITHUB_STEP_SUMMARY"
             if [ "$result" != "success" ]; then
               echo "::error::Pre-deploy gate blocked: '${name}' status is '${result}' (must be 'success')"
               failed=1
@@ -283,17 +318,8 @@ jobs:
             echo "::error::Pre-deploy gate blocked: staging did not emit a verified image_tag"
             failed=1
           fi
+          if [ "$failed" -eq 0 ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Ready for **manual** promotion via **Actions → Deploy → Run workflow** (\`environment: production\`, \`action: deploy\`, \`image_tag: ${{ needs.deploy-staging.outputs.image_tag }}\`)." >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit "$failed"
-
-  deploy-production:
-    name: Promote to production (requires approval)
-    needs: [pre-deploy-gate]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.pre-deploy-gate.outputs.image_tag != ''
-    permissions:
-      contents: read
-      packages: read
-      checks: read
-    uses: ./.github/workflows/deploy.yml
-    with:
-      environment: production
-      image_tag: ${{ needs.pre-deploy-gate.outputs.image_tag }}

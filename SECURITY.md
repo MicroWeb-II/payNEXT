@@ -87,9 +87,21 @@ We aim to reply within three working days.
 
 ## Secrets and supply chain
 
-- Secrets come from GitHub Environment secrets and are written to
-  `/opt/paynext/.env` on the host by the deploy job. `.env` files are ignored
-  by Git and never included in the deploy bundle or images.
+- **Production**: Never stores a secret-bearing `.env` file on disk. Secrets
+  (`DB_PASSWORD`, `JWT_SECRET`, `METRICS_TOKEN`, and provider keys) are stored
+  in a secret manager (default: AWS Secrets Manager; GCP Secret Manager,
+  HashiCorp Vault, and tmpfs-mounted secret files are also supported) and
+  injected in memory at container start by
+  [`ops/secrets/fetch-secrets.sh`](ops/secrets/fetch-secrets.sh) and
+  [`ops/secrets/entrypoint.sh`](ops/secrets/entrypoint.sh). See
+  [docs/runbooks/secrets-management.md](docs/runbooks/secrets-management.md).
+- **Staging / Local**: Staging uses GitHub Environment secrets; local
+  development uses `.env` copied from `.env.example`. `.env` files are ignored
+  by Git and never included in deploy bundles or images.
+- **Rotation**: Rotate secrets in the secret manager, then trigger a blue-green
+  deploy so the new slot starts with the updated values before the old slot
+  drains. The API fails fast if `JWT_SECRET` is shorter than 32 bytes or
+  `DB_PASSWORD` is missing in production.
 - The API image runs as the `node` user; the nginx web image uses the upstream
   nginx container defaults. Images are tagged with the Git SHA (never
   `latest`) and must pass Trivy (no fixable HIGH or CRITICAL findings) before

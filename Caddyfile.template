@@ -1,10 +1,9 @@
 # Rendered per environment by ops/caddy/render-caddyfile.sh from environment variables.
-# Do not hardcode environment-specific domains, TLS settings, or upstreams here.
+# Active upstreams are loaded from /etc/caddy/upstreams/{api,web}.caddy for atomic
+# blue-green switching via `caddy reload`.
 ${SITE_ADDRESSES} {
 	encode zstd gzip
 ${TLS_BLOCK}
-	# Headers common to every response; the web and API containers add
-	# their own content-specific headers (CSP, frame options, ...).
 	header {
 		Strict-Transport-Security "${HSTS_VALUE}"
 		-Server
@@ -30,15 +29,10 @@ ${TLS_BLOCK}
 	@backend path /api/* /healthz
 	handle @backend {
 		{$$TRACING_DIRECTIVE}
-		reverse_proxy ${API_UPSTREAM} {
-			lb_try_duration 2s
-			lb_try_interval 250ms
-			health_uri /healthz
-			health_interval ${HEALTH_INTERVAL}
-		}
+		import /etc/caddy/upstreams/api.caddy
 	}
 
 	handle {
-		reverse_proxy ${WEB_UPSTREAM}
+		import /etc/caddy/upstreams/web.caddy
 	}
 }
