@@ -43,6 +43,14 @@ test('exposes Prometheus metrics with request counters and latency histograms', 
   expect(res.text).toContain('paynext_db_slow_queries ');
 });
 
+test('metrics use the trailing-slash route labels for history and transfers', async () => {
+  await api('get', '/api/v1/history/');
+  await api('post', '/api/v1/transfers/');
+  const res = await request(app).get('/metrics');
+  expect(res.text).toContain('route="/api/v1/history/"');
+  expect(res.text).toContain('route="/api/v1/transfers/"');
+});
+
 test('unknown routes, malformed JSON and oversized bodies return clean errors', async () => {
   expect((await api('get', '/api/v1/nope')).status).toBe(404);
   const malformed = await api('post', '/api/v1/auth/login').set('Content-Type', 'application/json').send('{"email":');

@@ -1,0 +1,27 @@
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'paynext_http_request_duration_seconds_bucket{method="GET",route="/api/v1/history/",status="200",le="0.3"}'
+        values: '0+1x5'
+      - series: 'paynext_http_request_duration_seconds_bucket{method="GET",route="/api/v1/history/",status="200",le="+Inf"}'
+        values: '0+1x5'
+      - series: 'paynext_http_request_duration_seconds_bucket{method="POST",route="/api/v1/transfers/",status="201",le="0.5"}'
+        values: '0+1x5'
+      - series: 'paynext_http_request_duration_seconds_bucket{method="POST",route="/api/v1/transfers/",status="201",le="+Inf"}'
+        values: '0+1x5'
+    promql_expr_test:
+      - expr: 'count(histogram_quantile(0.95, sum by (le) (rate(paynext_http_request_duration_seconds_bucket{method="GET",route=~"/api/v1/(wallets/:id/(balance|transactions)|history/)"}[5m]))))'
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: 'count(histogram_quantile(0.95, sum by (le) (rate(paynext_http_request_duration_seconds_bucket{method="POST",route="/api/v1/transfers/"}[5m]))))'
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 1

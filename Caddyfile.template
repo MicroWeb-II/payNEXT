@@ -18,6 +18,10 @@ ${TLS_BLOCK}
 		level ${CADDY_LOG_LEVEL}
 	}
 
+	handle_errors 502 {
+		respond "Service Unavailable" 503
+	}
+
 	# Prometheus metrics stay on the internal network only.
 	handle /metrics* {
 		respond 404

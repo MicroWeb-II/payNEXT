@@ -10,13 +10,13 @@ groups:
           summary: API errors exceeded 0.5% for five minutes
       - alert: HighWalletReadLatency
         expr: |
-          histogram_quantile(0.95, sum by (le) (rate(paynext_http_request_duration_seconds_bucket{method="GET",route=~"/api/v1/(wallets/:id/(balance|transactions)|history)"}[5m]))) > 0.3
+          histogram_quantile(0.95, sum by (le) (rate(paynext_http_request_duration_seconds_bucket{method="GET",route=~"/api/v1/(wallets/:id/(balance|transactions)|history/)"}[5m]))) > 0.3
         for: 5m
         annotations:
           summary: Wallet read p95 exceeded 300 ms for five minutes
       - alert: HighTransferLatency
         expr: |
-          histogram_quantile(0.95, sum by (le) (rate(paynext_http_request_duration_seconds_bucket{method="POST",route="/api/v1/transfers"}[5m]))) > 0.5
+          histogram_quantile(0.95, sum by (le) (rate(paynext_http_request_duration_seconds_bucket{method="POST",route="/api/v1/transfers/"}[5m]))) > 0.5
         for: 5m
         annotations:
           summary: Transfer p95 exceeded 500 ms for five minutes
