@@ -20,4 +20,13 @@ jobs:
       - name: Install Semgrep
         run: python -m pip install --user semgrep
       - name: Scan application code
-        run: ~/.local/bin/semgrep scan --config p/owasp-top-ten --config p/nodejs --error --exclude='**/node_modules/**' .
+        run: |
+          ~/.local/bin/semgrep scan --config p/owasp-top-ten --config p/nodejs \
+            --error --exclude='**/node_modules/**' --json-output="$RUNNER_TEMP/semgrep.json" .
+
+      - name: Show blocking rules in the check results
+        if: failure()
+        run: |
+          if [ -s "$RUNNER_TEMP/semgrep.json" ]; then
+            jq -r '.results[] | "::error file=\(.path | @uri),line=\(.start.line)::\(.check_id | @uri)"' "$RUNNER_TEMP/semgrep.json"
+          fi
