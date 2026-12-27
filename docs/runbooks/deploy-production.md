@@ -26,9 +26,8 @@ Configure in **Settings → Environments → `production`**:
    - `environment`: `production`
    - `action`: `deploy`
    - `image_tag`: `<40-char-git-sha>`
-4. The **`pre-deploy-gate`** job verifies via GitHub API:
-   - All required CI test and security check-runs succeeded for that exact SHA.
-   - Semgrep reported no blocking failures (when present).
+4. The **`pre-deploy-gate`** job (`ops/deploy/pre-deploy-gate.py`) fails closed and verifies via GitHub API:
+   - All required CI test and security check-runs — **including `Semgrep security analysis`** — are `completed` with conclusion `success` for that exact SHA (`missing`, `queued`, `in_progress`, `skipped`, `neutral`, `failure`, or API/parse errors all block promotion).
    - GitHub Deployments API shows a `success` deployment for `staging` on that exact SHA.
 5. The **`approval`** job pauses until a required reviewer approves promotion.
 6. The **`deploy`** job executes `DEPLOY_STRATEGY=blue-green DEFER_DRAIN=true ./ops/deploy/deploy.sh deploy <sha>`:

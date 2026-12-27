@@ -43,6 +43,18 @@ services:
           cp /etc/prometheus/prometheus.yml /tmp/scrape.yml
         fi
         exec /bin/prometheus --config.file=/tmp/scrape.yml --storage.tsdb.path=/prometheus
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    volumes:
+      - ./ops/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ${ALERTMANAGER_SECRETS_DIR:-/run/paynext-alertmanager-secrets}:/run/secrets:ro
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.enable-lifecycle
+    depends_on:
+      - prometheus
   grafana:
     image: grafana/grafana:12.1.1
     ports:

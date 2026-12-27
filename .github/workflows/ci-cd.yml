@@ -50,17 +50,31 @@ jobs:
           docker run --rm -e TRACING_DIRECTIVE="" -v /tmp/Caddyfile.prod:/etc/caddy/Caddyfile:ro -v "$PWD/ops/caddy/upstreams:/etc/caddy/upstreams:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           rm -f /tmp/Caddyfile.staging /tmp/Caddyfile.prod
 
-      - name: Validate OpenAPI spec
+      - name: Validate OpenAPI spec and packaged server copy
         run: |
+          cmp -s docs/openapi.yaml server/openapi.yaml || { echo "::error::server/openapi.yaml is out of sync with docs/openapi.yaml"; exit 1; }
           python3 - <<'PY'
-          import yaml
+          import json, yaml
           with open("docs/openapi.yaml", "r", encoding="utf-8") as f:
               spec = yaml.safe_load(f)
+          with open("server/openapi.json", "r", encoding="utf-8") as f:
+              packaged = json.load(f)
           assert str(spec.get("openapi", "")).startswith("3.0."), "openapi must be 3.0.x"
           assert spec.get("info", {}).get("title"), "missing info.title"
           assert "/health" in spec.get("paths", {}), "missing /health path"
-          print(f"OpenAPI valid: {len(spec['paths'])} paths")
+          assert spec == packaged, "server/openapi.json is out of sync with docs/openapi.yaml"
+          print(f"OpenAPI valid and in sync: {len(spec['paths'])} paths")
           PY
+
+      - name: Pre-deploy gate unit tests
+        run: python3 -m unittest ops/deploy/test_pre_deploy_gate.py -v
+
+      - name: No fake example.com support addresses in user docs
+        run: |
+          if grep -rnE '[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)*example\.com' docs/user/; then
+            echo "::error::Remove fake example.com email address from docs/user/"
+            exit 1
+          fi
 
       - name: Docker Compose file is valid
         run: |
@@ -72,10 +86,16 @@ jobs:
       - name: Shell scripts pass ShellCheck
         run: shellcheck -x ops/deploy/*.sh ops/secrets/*.sh ops/backup/*.sh ops/postgres/*.sh ops/caddy/*.sh tests/chaos/*.sh
 
-      - name: Prometheus alert rules and route selectors
+      - name: Prometheus, Alertmanager config and alert rules
         run: |
+          docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
           docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /etc/prometheus/alerts.yml
           docker run --rm -v "$PWD/ops/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules /etc/prometheus/alerts.test.yml
+          tmp_sec="$(mktemp -d)"
+          echo "https://hooks.slack.example/test" > "$tmp_sec/slack_alerts_webhook_url"
+          echo "test-routing-key" > "$tmp_sec/pagerduty_routing_key"
+          docker run --rm -v "$PWD/ops/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" -v "$tmp_sec:/run/secrets:ro" --entrypoint /bin/amtool prom/alertmanager:v0.28.1 check-config /etc/alertmanager/alertmanager.yml
+          rm -rf "$tmp_sec"
 
       - name: Client scripts parse
         run: for f in $(find client/public/js -name '*.js'); do node --check "$f"; done

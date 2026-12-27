@@ -51,7 +51,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.environment == 'production' && (inputs.action || 'deploy') == 'deploy'
     runs-on: ubuntu-latest
     steps:
-      - name: Verify commit passed CI tests, security scans, and staging deployment
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Verify commit passed CI tests, security scans (including Semgrep), and staging deployment
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -62,60 +64,24 @@ jobs:
             exit 1
           fi
           gh api "repos/${GITHUB_REPOSITORY}/commits/${IMAGE_TAG}/check-runs" --paginate \
-            --jq '.check_runs[] | {id, name, status, conclusion}' > "$RUNNER_TEMP/check-runs.jsonl"
-          gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=staging&sha=${IMAGE_TAG}" \
-            --jq '.[0].id // empty' > "$RUNNER_TEMP/staging-deployment-id.txt"
-          DEP_ID="$(cat "$RUNNER_TEMP/staging-deployment-id.txt")"
+            --jq '.check_runs[] | {id, name, status, conclusion}' > "$RUNNER_TEMP/check-runs.jsonl" || {
+              echo "::error::Pre-deploy gate failed closed: unable to query check-runs API"
+              exit 1
+            }
+          DEP_ID="$(gh api "repos/${GITHUB_REPOSITORY}/deployments?environment=staging&sha=${IMAGE_TAG}" \
+            --jq '.[0].id // empty')" || {
+              echo "::error::Pre-deploy gate failed closed: unable to query deployments API"
+              exit 1
+            }
           DEP_STATE="missing"
           if [ -n "$DEP_ID" ]; then
-            DEP_STATE="$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEP_ID}/statuses" --jq '.[0].state // "missing"')"
+            DEP_STATE="$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEP_ID}/statuses" \
+              --jq '.[0].state // "missing"')" || {
+                echo "::error::Pre-deploy gate failed closed: unable to query deployment statuses API"
+                exit 1
+              }
           fi
-          python3 - "$RUNNER_TEMP/check-runs.jsonl" "$DEP_STATE" "$GITHUB_STEP_SUMMARY" <<'PY'
-          import json, sys
-          checks_path, dep_state, summary_path = sys.argv[1:4]
-          with open(checks_path) as checks:
-              runs = [json.loads(line) for line in checks]
-          required = [
-              "Unit and integration tests",
-              "Browser smoke test",
-              "Dependency audit",
-              "Build and scan api image",
-              "Build and scan web image",
-              "Deploy to staging",
-          ]
-          optional_security = ["Semgrep security analysis"]
-          by_name = {}
-          for run in runs:
-              name = run["name"]
-              if name == "Deploy to staging / deploy staging":
-                  name = "Deploy to staging"
-              if name not in by_name or run["id"] > by_name[name]["id"]:
-                  by_name[name] = run
-          lines = ["### Production pre-deploy gate", "", "| Check | Status |", "| --- | --- |"]
-          missing_or_failed = []
-          for req in required:
-              r = by_name.get(req)
-              ok = bool(r and r.get("status") == "completed" and r.get("conclusion") == "success")
-              state = f"{r.get('status')}/{r.get('conclusion')}" if r else "missing"
-              lines.append(f"| `{req}` | `{state}` |")
-              if not ok:
-                  missing_or_failed.append(f"{req} ({state})")
-          for opt in optional_security:
-              r = by_name.get(opt)
-              state = f"{r.get('status')}/{r.get('conclusion')}" if r else "not-reported"
-              lines.append(f"| `{opt}` | `{state}` |")
-              if r and r.get("status") == "completed" and r.get("conclusion") not in ("success", "skipped", "neutral"):
-                  missing_or_failed.append(f"{opt} ({state})")
-          lines.append(f"| `Staging deployment (Deployments API)` | `{dep_state}` |")
-          if dep_state not in ("success",):
-              missing_or_failed.append(f"staging deployment ({dep_state})")
-          with open(summary_path, "a", encoding="utf-8") as s:
-              s.write("\n".join(lines) + "\n")
-          if missing_or_failed:
-              print("::error::Pre-deploy gate blocked: " + ", ".join(missing_or_failed))
-              sys.exit(1)
-          print("All required CI, security, and staging verification checks passed for this SHA.")
-          PY
+          python3 ops/deploy/pre-deploy-gate.py "$RUNNER_TEMP/check-runs.jsonl" "$DEP_STATE" "$GITHUB_STEP_SUMMARY"
 
   approval:
     name: Manual approval gate (production)
@@ -258,6 +224,7 @@ jobs:
             echo "DB_SSL=${DB_SSL:-false}"
             echo "JWT_SECRET=${JWT_SECRET}"
             echo "COOKIE_SECURE=true"
+            echo "ENABLE_API_DOCS=true"
             echo "METRICS_TOKEN=${METRICS_TOKEN}"
             echo "BACKUP_DIR=./backups"
             echo "BACKUP_RETENTION_DAYS=7"
@@ -292,6 +259,7 @@ jobs:
             echo "DB_NAME=${DB_NAME}"
             echo "DB_SSL=${DB_SSL:-false}"
             echo "COOKIE_SECURE=true"
+            echo "ENABLE_API_DOCS=false"
             echo "BACKUP_DIR=./backups"
             echo "BACKUP_RETENTION_DAYS=7"
             echo "SECRET_MANAGER_PROVIDER=${SECRET_MANAGER_PROVIDER}"

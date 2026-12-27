@@ -13,7 +13,7 @@ echo "[chaos] Stopping api container $api_id"
 docker stop --time 20 "$api_id" >/dev/null
 code="$(curl -sS -o /dev/null -w '%{http_code}' "https://${DOMAIN}/healthz" || true)"
 echo "[chaos] Observed /healthz status while API down: $code"
-[[ "$code" == "503" || "$code" == "502" ]] || { echo "FAIL: expected 502/503, got $code" >&2; docker start "$api_id" >/dev/null; exit 1; }
+[[ "$code" == "503" ]] || { echo "FAIL: expected 503, got $code" >&2; docker start "$api_id" >/dev/null; exit 1; }
 
 echo "[chaos] Restarting api container $api_id"
 docker start "$api_id" >/dev/null

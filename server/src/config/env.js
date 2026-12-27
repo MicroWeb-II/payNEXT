@@ -106,7 +106,8 @@ const config = {
   },
 
   docs: {
-    enabled: bool('ENABLE_API_DOCS', !isProduction),
+    // Explicit opt-in only (enabled in staging via ENABLE_API_DOCS=true).
+    enabled: bool('ENABLE_API_DOCS', false),
   },
 };
 
