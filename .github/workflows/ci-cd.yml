@@ -69,6 +69,13 @@ jobs:
       - name: Pre-deploy gate unit tests
         run: python3 -m unittest ops/deploy/test_pre_deploy_gate.py -v
 
+      - name: No fake example.com support addresses in user docs
+        run: |
+          if grep -rnE '[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)*example\.com' docs/user/; then
+            echo "::error::Remove fake example.com email address from docs/user/"
+            exit 1
+          fi
+
       - name: Docker Compose file is valid
         run: |
           cp .env.example .env
