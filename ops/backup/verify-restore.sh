@@ -63,4 +63,28 @@ if [[ "$mismatches" != "0" ]]; then
   exit 1
 fi
 
+echo "Checking wallet balances against double-entry ledger"
+discrepancies="$(psql_check "
+  WITH wallet_ledger AS (
+    SELECT account_id, currency,
+           SUM(CASE WHEN direction = 'debit' THEN amount ELSE -amount END) AS net_flow
+      FROM ledger_entries
+     WHERE account_type = 'wallet'
+     GROUP BY account_id, currency
+  ), reconciled AS (
+    SELECT COALESCE(w.id::text, l.account_id) AS account_id,
+           COALESCE(w.currency, l.currency) AS currency,
+           COALESCE(w.balance, 0)::numeric AS wallet_balance,
+           COALESCE(l.net_flow, 0)::numeric AS ledger_balance
+      FROM wallets w
+      FULL OUTER JOIN wallet_ledger l
+        ON l.account_id = w.id::text AND l.currency = w.currency
+  )
+  SELECT COUNT(*) FROM reconciled
+   WHERE wallet_balance <> ledger_balance")"
+if [[ "$discrepancies" != "0" ]]; then
+  echo "wallet/ledger reconciliation failed in $discrepancies account(s)" >&2
+  exit 1
+fi
+
 echo "Restore verified: $(basename "$dump")"
