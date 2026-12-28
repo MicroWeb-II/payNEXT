@@ -9,6 +9,10 @@ export interface AuthUser {
   phone?: string | null;
   role: UserRole;
   status: string;
+  is_verified?: boolean;
+  is_frozen?: boolean;
+  balance?: string;
+  wallets?: Pick<Wallet, 'id' | 'wallet_number' | 'currency' | 'balance' | 'status'>[];
   created_at?: string;
 }
 
@@ -380,6 +384,34 @@ export const api = {
         body: { reason },
       });
     },
+    freezeUser(userId: string, reason?: string) {
+      return request<{ user: AuthUser; wallets: Wallet[] }>(`/admin/users/${userId}/freeze`, {
+        method: 'POST',
+        body: reason ? { reason } : {},
+      });
+    },
+    unfreezeUser(userId: string, reason?: string) {
+      return request<{ user: AuthUser; wallets: Wallet[] }>(`/admin/users/${userId}/unfreeze`, {
+        method: 'POST',
+        body: reason ? { reason } : {},
+      });
+    },
+    verifyUser(userId: string) {
+      return request<AuthUser>(`/admin/users/${userId}/verify`, {
+        method: 'POST',
+      });
+    },
+    createAdmin(input: { name: string; email: string; password: string }) {
+      return request<{ user: AuthUser; wallet: Wallet }>('/admin/admins', {
+        method: 'POST',
+        body: input,
+      });
+    },
+    demoteAdmin(userId: string) {
+      return request<AuthUser>(`/admin/admins/${userId}`, {
+        method: 'DELETE',
+      });
+    },
     freezeWallet(walletId: string, reason: string) {
       return request<Wallet>(`/admin/wallets/${walletId}/freeze`, {
         method: 'POST',
@@ -402,13 +434,25 @@ export const api = {
         idempotent: true,
       });
     },
-    auditLog(params: { limit?: number; offset?: number; action?: string } = {}) {
+    auditLog(
+      params: {
+        limit?: number;
+        offset?: number;
+        action?: string;
+        actor_id?: string;
+        from?: string;
+        to?: string;
+      } = {},
+    ) {
       const qs = new URLSearchParams({
         limit: String(params.limit ?? 50),
         offset: String(params.offset ?? 0),
       });
       if (params.action) qs.set('action', params.action);
-      return request<AuditLogEntry[]>(`/admin/audit-log?${qs.toString()}`);
+      if (params.actor_id) qs.set('actor_id', params.actor_id);
+      if (params.from) qs.set('from', params.from);
+      if (params.to) qs.set('to', params.to);
+      return request<AuditLogEntry[]>(`/admin/audit-logs?${qs.toString()}`);
     },
   },
 };

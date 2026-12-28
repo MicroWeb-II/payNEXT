@@ -109,6 +109,12 @@ const config = {
     // Explicit opt-in only (enabled in staging via ENABLE_API_DOCS=true).
     enabled: bool('ENABLE_API_DOCS', false),
   },
+
+  adminSeed: {
+    name: (process.env.ADMIN_NAME || '').trim(),
+    password: process.env.ADMIN_PASSWORD || '',
+    email: (process.env.ADMIN_EMAIL || 'admin@paynext.local').trim().toLowerCase(),
+  },
 };
 
 /**

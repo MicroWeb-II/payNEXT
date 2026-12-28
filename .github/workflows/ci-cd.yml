@@ -122,6 +122,9 @@ jobs:
       DB_PASSWORD: paynext_test
       DB_NAME: paynext_test
       JWT_SECRET: paynext-ci-test-secret-at-least-32-characters
+      ADMIN_NAME: CI Admin
+      ADMIN_EMAIL: admin@paynext.local
+      ADMIN_PASSWORD: CiAdminPassword123
     defaults:
       run:
         working-directory: server
@@ -170,6 +173,9 @@ jobs:
       DB_PASSWORD: paynext_test
       DB_NAME: paynext_test
       JWT_SECRET: paynext-ci-test-secret-at-least-32-characters
+      ADMIN_NAME: CI Admin
+      ADMIN_EMAIL: admin@paynext.local
+      ADMIN_PASSWORD: CiAdminPassword123
     defaults:
       run:
         working-directory: server

@@ -342,6 +342,9 @@ export function DashboardPage() {
           </div>
 
           <div className="flex items-center gap-space-2 sm:gap-space-3">
+            <Pill variant={user?.is_verified ? 'success' : 'neutral'}>
+              {user?.is_verified ? 'Verified' : 'Unverified'}
+            </Pill>
             <Pill
               variant={
                 user?.role === 'admin' ? 'brand' : user?.role === 'merchant' ? 'success' : 'neutral'
@@ -530,6 +533,16 @@ export function DashboardPage() {
                         Cancel
                       </button>
                     </div>
+
+                    {panel === 'topup' && user && user.is_verified === false && (
+                      <p
+                        role="alert"
+                        className="rounded-button border border-warning bg-canvas px-space-3 py-space-2 text-caption text-ink"
+                      >
+                        Account not verified. Complete verification to add money. An administrator
+                        must verify your account before top-ups are allowed.
+                      </p>
+                    )}
 
                     {panel === 'send' && (
                       <div>

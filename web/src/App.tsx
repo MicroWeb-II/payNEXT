@@ -1,8 +1,8 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute, RequireRole } from './components/RouteGuards';
 import { ScrollToHash } from './components/ScrollToHash';
 import { AuthProvider } from './lib/auth';
-import { AdminPage } from './pages/AdminPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HelpPage } from './pages/HelpPage';
 import { LandingPage } from './pages/LandingPage';
@@ -13,6 +13,10 @@ import { PricingPage } from './pages/PricingPage';
 import { ProductPage } from './pages/ProductPage';
 import { SecurityPage } from './pages/SecurityPage';
 import { SignUpPage } from './pages/SignUpPage';
+
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((mod) => ({ default: mod.AdminPage })),
+);
 
 export function App() {
   return (
@@ -39,7 +43,15 @@ export function App() {
             path="/admin"
             element={
               <RequireRole roles={['admin']}>
-                <AdminPage />
+                <Suspense
+                  fallback={
+                    <div className="mx-auto max-w-6xl px-space-6 py-space-12 text-body-sm text-ink-secondary">
+                      Loading admin console...
+                    </div>
+                  }
+                >
+                  <AdminPage />
+                </Suspense>
               </RequireRole>
             }
           />

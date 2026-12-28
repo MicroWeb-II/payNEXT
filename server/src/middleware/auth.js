@@ -6,7 +6,13 @@ const ALGORITHM = 'HS256';
 
 function signToken(user) {
   return jwt.sign(
-    { sub: user.id, email: user.email, role: user.role, typ: 'access' },
+    {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      is_verified: Boolean(user.is_verified),
+      typ: 'access',
+    },
     config.auth.jwtSecret,
     {
       algorithm: ALGORITHM,
@@ -34,8 +40,8 @@ function unauthorized(res, error) {
 
 /**
  * Authenticate a bearer access token and load the user from the database, so
- * role changes and suspensions apply immediately rather than when the token
- * expires. Sets `req.user` to { sub, email, role, status, fullName }.
+ * role changes, verification changes, freezes and suspensions apply immediately
+ * rather than when the token expires.
  */
 async function requireAuth(req, res, next) {
   const header = req.get ? req.get('Authorization') : req.headers?.authorization;
@@ -55,7 +61,18 @@ async function requireAuth(req, res, next) {
     if (user.status !== 'active') {
       return res.status(403).json({ success: false, error: `Account is ${user.status}` });
     }
-    req.user = { sub: user.id, email: user.email, role: user.role, status: user.status, fullName: user.full_name };
+    if (user.is_frozen) {
+      return res.status(403).json({ success: false, error: 'Account is frozen' });
+    }
+    req.user = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      status: user.status,
+      fullName: user.full_name,
+      is_verified: Boolean(user.is_verified),
+      is_frozen: Boolean(user.is_frozen),
+    };
     return next();
   } catch (error) {
     return next(error);
@@ -63,12 +80,23 @@ async function requireAuth(req, res, next) {
 }
 
 function requireRole(...roles) {
+  const allowed = roles.map((r) => String(r).toLowerCase());
   return (req, res, next) => {
-    if (!req.user || !roles.includes(req.user.role)) {
+    if (!req.user || !allowed.includes(String(req.user.role).toLowerCase())) {
       return res.status(403).json({ success: false, error: 'Forbidden: insufficient permissions' });
     }
     return next();
   };
 }
 
-module.exports = { signToken, verifyToken, requireAuth, requireRole };
+function requireVerified(req, res, next) {
+  if (!req.user || !req.user.is_verified) {
+    return res.status(403).json({
+      success: false,
+      error: 'Account not verified. Complete verification to add money.',
+    });
+  }
+  return next();
+}
+
+module.exports = { signToken, verifyToken, requireAuth, requireRole, requireVerified };

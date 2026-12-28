@@ -70,7 +70,9 @@ cp .env.example .env            # DOMAIN=localhost, IMAGE_TAG=local
 docker compose up -d --build
 ```
 
-Open <https://localhost> (Caddy uses its internal CA for `localhost`, so accept the certificate warning). To make yourself an admin after registering:
+Open <https://localhost> (Caddy uses its internal CA for `localhost`, so accept the certificate warning).
+
+A default `admin` account is bootstrapped idempotently at API startup from `ADMIN_NAME` and `ADMIN_PASSWORD` (optional `ADMIN_EMAIL`, defaults to `admin@paynext.local`). If either variable is missing, the API fails fast on startup. **Change the default admin password immediately after first login.** To promote another registered user to admin:
 
 ```bash
 docker compose exec api node scripts/promote-admin.js you@example.com

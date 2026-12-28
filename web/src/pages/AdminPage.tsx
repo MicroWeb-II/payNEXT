@@ -14,7 +14,7 @@ import {
 import { useAuth } from '../lib/auth';
 import { useDocumentMeta } from '../lib/useDocumentMeta';
 
-type AdminTab = 'users' | 'wallets' | 'merchants' | 'audit';
+type AdminTab = 'users' | 'admins' | 'wallets' | 'merchants' | 'audit';
 
 export function AdminPage() {
   useDocumentMeta({
@@ -28,6 +28,14 @@ export function AdminPage() {
   const [merchants, setMerchants] = useState<Merchant[]>([]);
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
   const [actionFilter, setActionFilter] = useState('');
+  const [actorFilter, setActorFilter] = useState('');
+  const [fromFilter, setFromFilter] = useState('');
+  const [toFilter, setToFilter] = useState('');
+
+  // Add-admin form
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
 
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -47,12 +55,18 @@ export function AdminPage() {
     const [uRes, mRes, aRes] = await Promise.all([
       api.admin.listUsers(100, 0),
       api.merchants.list(),
-      api.admin.auditLog({ limit: 50, action: actionFilter.trim() || undefined }),
+      api.admin.auditLog({
+        limit: 50,
+        action: actionFilter.trim() || undefined,
+        actor_id: actorFilter.trim() || undefined,
+        from: fromFilter || undefined,
+        to: toFilter || undefined,
+      }),
     ]);
     setUsers(uRes.data || []);
     setMerchants(mRes.data || []);
     setAuditEntries(aRes.data || []);
-  }, [actionFilter]);
+  }, [actionFilter, actorFilter, fromFilter, toFilter]);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +105,67 @@ export function AdminPage() {
       await loadAll();
     } catch (err) {
       setErrorMsg(err instanceof ApiClientError ? err.message : 'Suspend failed.');
+    }
+  };
+
+  const handleToggleUserFreeze = async (user: AuthUser) => {
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      if (user.is_frozen) {
+        await api.admin.unfreezeUser(user.id, 'Unfrozen by administrator');
+        setStatusMsg(`Unfroze ${user.email} and restored wallets.`);
+      } else {
+        await api.admin.freezeUser(user.id, 'Frozen by administrator');
+        setStatusMsg(`Froze ${user.email} and all active wallets.`);
+      }
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiClientError ? err.message : 'Freeze update failed.');
+    }
+  };
+
+  const handleVerifyUser = async (user: AuthUser) => {
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await api.admin.verifyUser(user.id);
+      setStatusMsg(`Verified ${user.email}.`);
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiClientError ? err.message : 'Verification failed.');
+    }
+  };
+
+  const handleCreateAdmin = async (event: FormEvent) => {
+    event.preventDefault();
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await api.admin.createAdmin({
+        name: adminName.trim(),
+        email: adminEmail.trim().toLowerCase(),
+        password: adminPassword,
+      });
+      setStatusMsg(`Created admin ${adminEmail.trim().toLowerCase()}.`);
+      setAdminName('');
+      setAdminEmail('');
+      setAdminPassword('');
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiClientError ? err.message : 'Failed to create admin.');
+    }
+  };
+
+  const handleDemoteAdmin = async (user: AuthUser) => {
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await api.admin.demoteAdmin(user.id);
+      setStatusMsg(`Demoted ${user.email} to user.`);
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiClientError ? err.message : 'Failed to demote admin.');
     }
   };
 
@@ -181,6 +256,7 @@ export function AdminPage() {
           {(
             [
               { id: 'users', label: `Users (${users.length})` },
+              { id: 'admins', label: 'Add Admin' },
               { id: 'wallets', label: 'Wallet Controls' },
               { id: 'merchants', label: `Merchants (${merchants.length})` },
               { id: 'audit', label: `Audit Log (${auditEntries.length})` },
@@ -228,12 +304,14 @@ export function AdminPage() {
           <>
             {tab === 'users' && (
               <Card className="overflow-x-auto p-space-6">
-                <table className="w-full min-w-[640px] text-left text-body-sm">
+                <table className="w-full min-w-[780px] text-left text-body-sm">
                   <thead className="border-b border-hairline text-caption text-ink-muted">
                     <tr>
                       <th className="py-space-2 pr-space-4">Name</th>
                       <th className="py-space-2 pr-space-4">Email</th>
                       <th className="py-space-2 pr-space-4">Role</th>
+                      <th className="py-space-2 pr-space-4">Verified</th>
+                      <th className="py-space-2 pr-space-4">Balance</th>
                       <th className="py-space-2 pr-space-4">Status</th>
                       <th className="py-space-2">Actions</th>
                     </tr>
@@ -261,11 +339,47 @@ export function AdminPage() {
                             </select>
                           </td>
                           <td className="py-space-3 pr-space-4">
-                            <Pill variant={u.status === 'active' ? 'success' : 'error'}>
-                              {u.status}
+                            <Pill variant={u.is_verified ? 'success' : 'neutral'}>
+                              {u.is_verified ? 'Verified' : 'Unverified'}
                             </Pill>
                           </td>
-                          <td className="py-space-3">
+                          <td className="py-space-3 pr-space-4 font-medium tabular-nums text-ink">
+                            {u.balance ?? '0.00'}
+                          </td>
+                          <td className="py-space-3 pr-space-4">
+                            <Pill
+                              variant={u.is_frozen || u.status !== 'active' ? 'error' : 'success'}
+                            >
+                              {u.is_frozen ? 'frozen' : u.status}
+                            </Pill>
+                          </td>
+                          <td className="flex flex-wrap gap-1 py-space-3">
+                            {!u.is_verified && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => handleVerifyUser(u)}
+                              >
+                                Verify
+                              </Button>
+                            )}
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={isSelf}
+                              onClick={() => handleToggleUserFreeze(u)}
+                            >
+                              {u.is_frozen ? 'Unfreeze' : 'Freeze'}
+                            </Button>
+                            {u.role === 'admin' && !isSelf && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleDemoteAdmin(u)}
+                              >
+                                Demote
+                              </Button>
+                            )}
                             <Button
                               variant="ghost"
                               size="sm"
@@ -280,6 +394,65 @@ export function AdminPage() {
                     })}
                   </tbody>
                 </table>
+              </Card>
+            )}
+
+            {tab === 'admins' && (
+              <Card className="p-space-6">
+                <form onSubmit={handleCreateAdmin} className="max-w-lg space-y-space-4">
+                  <h2 className="text-body font-semibold text-ink">Create new admin</h2>
+                  <div>
+                    <label
+                      htmlFor="new-admin-name"
+                      className="block text-caption font-medium text-ink"
+                    >
+                      Full name
+                    </label>
+                    <input
+                      id="new-admin-name"
+                      required
+                      value={adminName}
+                      onChange={(e) => setAdminName(e.target.value)}
+                      className="mt-1 block w-full rounded-button border border-hairline bg-canvas px-space-3 py-space-2 text-body-sm"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="new-admin-email"
+                      className="block text-caption font-medium text-ink"
+                    >
+                      Email
+                    </label>
+                    <input
+                      id="new-admin-email"
+                      type="email"
+                      required
+                      value={adminEmail}
+                      onChange={(e) => setAdminEmail(e.target.value)}
+                      className="mt-1 block w-full rounded-button border border-hairline bg-canvas px-space-3 py-space-2 text-body-sm"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="new-admin-password"
+                      className="block text-caption font-medium text-ink"
+                    >
+                      Password (8+ chars, letter and number)
+                    </label>
+                    <input
+                      id="new-admin-password"
+                      type="password"
+                      required
+                      minLength={8}
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      className="mt-1 block w-full rounded-button border border-hairline bg-canvas px-space-3 py-space-2 text-body-sm"
+                    />
+                  </div>
+                  <Button type="submit" variant="primary" size="sm">
+                    Create admin
+                  </Button>
+                </form>
               </Card>
             )}
 
@@ -415,15 +588,35 @@ export function AdminPage() {
 
             {tab === 'audit' && (
               <Card className="p-space-6">
-                <div className="mb-space-4 flex flex-wrap gap-space-3">
+                <div className="mb-space-4 grid gap-space-3 sm:grid-cols-2 lg:grid-cols-5">
                   <input
                     value={actionFilter}
                     onChange={(e) => setActionFilter(e.target.value)}
-                    placeholder="Filter by action (e.g. role_change, transfer)"
-                    className="flex-1 rounded-button border border-hairline bg-canvas px-space-3 py-space-2 text-body-sm"
+                    placeholder="Action (e.g. user_verify)"
+                    className="rounded-button border border-hairline bg-canvas px-space-3 py-space-2 text-body-sm"
+                  />
+                  <input
+                    value={actorFilter}
+                    onChange={(e) => setActorFilter(e.target.value)}
+                    placeholder="Actor UUID"
+                    className="rounded-button border border-hairline bg-canvas px-space-3 py-space-2 text-body-sm"
+                  />
+                  <input
+                    type="date"
+                    aria-label="Start date"
+                    value={fromFilter}
+                    onChange={(e) => setFromFilter(e.target.value)}
+                    className="rounded-button border border-hairline bg-canvas px-space-3 py-space-2 text-body-sm"
+                  />
+                  <input
+                    type="date"
+                    aria-label="End date"
+                    value={toFilter}
+                    onChange={(e) => setToFilter(e.target.value)}
+                    className="rounded-button border border-hairline bg-canvas px-space-3 py-space-2 text-body-sm"
                   />
                   <Button variant="secondary" size="sm" onClick={() => loadAll().catch(() => {})}>
-                    Apply filter
+                    Apply filters
                   </Button>
                 </div>
                 <div className="overflow-x-auto">

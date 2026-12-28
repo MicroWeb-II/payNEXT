@@ -38,11 +38,12 @@ async function register(overrides = {}) {
 
 async function registerAdmin() {
   const admin = await register({ fullName: 'Admin User' });
-  await pool.query("UPDATE users SET role = 'admin' WHERE id = $1", [admin.user.id]);
+  await pool.query("UPDATE users SET role = 'admin', is_verified = TRUE WHERE id = $1", [admin.user.id]);
   return admin;
 }
 
 async function topUp(user, amount, walletId = user.wallet.id) {
+  await pool.query('UPDATE users SET is_verified = TRUE WHERE id = $1', [user.user.id]);
   const response = await api('post', `/api/v1/wallets/${walletId}/top-up`).set(user.auth).send({ amount });
   if (response.status !== 201) throw new Error(`top-up failed: ${response.status} ${JSON.stringify(response.body)}`);
   return response.body.data;

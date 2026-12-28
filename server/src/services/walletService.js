@@ -93,6 +93,20 @@ async function transfer({ fromWalletId, toWalletNumber, amount, note, userId, au
     const to = assertUsableWallet(locked.get(target.id), { label: 'Receiver wallet' });
     if (from.currency !== to.currency) throw new ApiError('Currency mismatch between wallets', 400);
 
+    const owners = await client.query(
+      'SELECT id, is_frozen, status FROM users WHERE id = ANY($1::uuid[])',
+      [[from.user_id, to.user_id]],
+    );
+    const ownerMap = new Map(owners.rows.map((u) => [u.id, u]));
+    const senderOwner = ownerMap.get(from.user_id);
+    const receiverOwner = ownerMap.get(to.user_id);
+    if (!senderOwner || senderOwner.is_frozen || senderOwner.status !== 'active') {
+      throw new ApiError('Sender account is frozen or inactive', 403);
+    }
+    if (!receiverOwner || receiverOwner.is_frozen || receiverOwner.status !== 'active') {
+      throw new ApiError('Receiver account is frozen or inactive', 409);
+    }
+
     const fromBalance = await debit(client, from.id, value);
     if (fromBalance === undefined) throw new ApiError('Insufficient balance', 400);
     const toBalance = await credit(client, to.id, value);

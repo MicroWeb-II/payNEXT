@@ -48,7 +48,13 @@ test('register, log in, top up, transfer, view history and log out', async ({ pa
   await page.locator('#login-submit-btn').click();
   await expect(page).toHaveURL(/#\/dashboard$/);
 
-  // Top up: the balance is re-fetched from the server after the mutation.
+  // Unverified users are blocked from adding money until verified.
+  await page.locator('#topup-amount').fill('25.00');
+  await page.locator('#topup-submit-btn').click();
+  await expect(page.locator('#topup-error')).toContainText('Account not verified');
+
+  // Verify the account in the database, then complete top-up.
+  await pool.query('UPDATE users SET is_verified = TRUE WHERE email = $1', [email]);
   await page.locator('#topup-amount').fill('25.00');
   await page.locator('#topup-submit-btn').click();
   await expect(page.locator('#dash-wallet-balance')).toContainText('25.00');

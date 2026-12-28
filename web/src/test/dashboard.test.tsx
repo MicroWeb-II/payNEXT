@@ -13,7 +13,10 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-function mockAuthenticatedUser(role: 'user' | 'merchant' | 'admin') {
+function mockAuthenticatedUser(
+  role: 'user' | 'merchant' | 'admin',
+  extra: { is_verified?: boolean; is_frozen?: boolean } = {},
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -28,6 +31,8 @@ function mockAuthenticatedUser(role: 'user' | 'merchant' | 'admin') {
               full_name: 'Test User',
               role,
               status: 'active',
+              is_verified: extra.is_verified ?? true,
+              is_frozen: extra.is_frozen ?? false,
             },
             token: 'jwt-token',
           },
@@ -156,5 +161,23 @@ describe('DashboardPage live API & RBAC', () => {
     );
 
     expect(await screen.findByRole('link', { name: /^admin$/i })).toHaveAttribute('href', '/admin');
+  });
+
+  it('surfaces verification requirement in Add money flow for unverified users', async () => {
+    mockAuthenticatedUser('user', { is_verified: false });
+    const user = userEvent.setup();
+    render(
+      <AuthProvider>
+        <MemoryRouter>
+          <DashboardPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Unverified')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /add money/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /account not verified\. complete verification to add money\./i,
+    );
   });
 });

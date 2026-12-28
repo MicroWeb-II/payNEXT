@@ -71,6 +71,7 @@ if (config.metrics.enabled) {
 }
 
 app.use('/api/v1', routes);
+app.use('/api', require('./routes/compatRoutes'));
 
 app.use((req, res) => res.status(404).json({ success: false, error: 'Route not found' }));
 app.use(errorHandler);
