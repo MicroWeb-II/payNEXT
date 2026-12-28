@@ -68,6 +68,20 @@ test('CORS allows configured origins and rejects others with 403', async () => {
   expect(blocked.headers['access-control-allow-origin']).toBeUndefined();
 });
 
+test('CORS allows exact same-origin browser requests without granting cross-origin headers', async () => {
+  const sameOrigin = await api('get', '/healthz')
+    .set('Host', 'wallet.example')
+    .set('X-Forwarded-Proto', 'https')
+    .set('Origin', 'https://wallet.example');
+  expect(sameOrigin.status).toBe(200);
+  expect(sameOrigin.headers['access-control-allow-origin']).toBeUndefined();
+  const spoofedProto = await api('get', '/healthz')
+    .set('Host', 'wallet.example')
+    .set('X-Forwarded-Proto', 'https')
+    .set('Origin', 'http://wallet.example');
+  expect(spoofedProto.status).toBe(403);
+});
+
 test('security headers are set', async () => {
   const res = await api('get', '/healthz');
   expect(res.headers['x-content-type-options']).toBe('nosniff');
