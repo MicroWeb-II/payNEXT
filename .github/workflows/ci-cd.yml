@@ -29,6 +29,7 @@ jobs:
       - name: Required files
         run: |
           for f in docker-compose.yml docker-compose.blue-green.yml Caddyfile Caddyfile.template .env.example \
+                   web/Dockerfile web/nginx.conf web/security-headers.conf \
                    client/Dockerfile client/nginx.conf server/Dockerfile server/migrations/001_init.js \
                    ops/deploy/deploy.sh ops/deploy/fetch-secrets.sh ops/secrets/fetch-secrets.sh \
                    ops/secrets/entrypoint.sh ops/caddy/render-caddyfile.sh \
@@ -189,7 +190,12 @@ jobs:
       - name: Apply migrations
         run: npm run migrate
       - run: npx playwright install --with-deps chromium
+      - name: Build React for browser tests
+        working-directory: web
+        run: npm ci && npm run build
       - run: npm run test:e2e
+        env:
+          PW_TEST_WEB: '1'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -210,6 +216,12 @@ jobs:
       - name: npm audit (server dependency tree, fail on high/critical)
         working-directory: server
         run: npm audit --audit-level=high
+      - name: Lint and test the web application
+        working-directory: web
+        run: |
+          npm ci
+          npm run lint
+          npm run test:run
       - name: npm audit (web dependency tree, fail on high/critical)
         working-directory: web
         run: npm audit --audit-level=high
@@ -229,8 +241,8 @@ jobs:
             context: .
             dockerfile: server/Dockerfile
           - component: web
-            context: client
-            dockerfile: client/Dockerfile
+            context: web
+            dockerfile: web/Dockerfile
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:

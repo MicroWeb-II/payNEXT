@@ -42,5 +42,11 @@ module.exports = defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 30000,
     },
+    ...(process.env.PW_TEST_WEB === '1' ? [{
+      command: 'node tests/e2e/staticServer.js --react',
+      url: 'http://127.0.0.1:4174',
+      reuseExistingServer: !process.env.CI,
+      timeout: 30000,
+    }] : []),
   ],
 });

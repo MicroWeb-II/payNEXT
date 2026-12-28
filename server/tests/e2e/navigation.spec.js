@@ -22,3 +22,16 @@ test('guest navigation stays within the viewport on phones, tablets and desktops
   await nav.getByRole('link', { name: 'Login' }).click();
   await expect(page.locator('#login-submit-btn')).toBeVisible();
 });
+
+test('React product previews fit narrow phones', async ({ page }) => {
+  test.skip(process.env.PW_TEST_WEB !== '1', 'Build web/dist and enable PW_TEST_WEB to run');
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('http://127.0.0.1:4174/product');
+  const steps = page.getByRole('tab');
+  await expect(steps).toHaveCount(3);
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  for (const step of await steps.all()) {
+    await step.click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  }
+});

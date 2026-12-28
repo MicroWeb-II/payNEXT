@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../lib/auth';
 import { BrandLogo } from './BrandLogo';
-import { ButtonLink } from './Button';
+import { Button, ButtonLink } from './Button';
 import { Icon } from './Icon';
 
 const NAV_LINKS = [
@@ -15,6 +16,13 @@ export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+  const { isAuthenticated, hasRole, logout } = useAuth();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
 
   useEffect(() => {
     setMenuOpen(false);
@@ -63,17 +71,35 @@ export function Navbar() {
         </nav>
 
         <div className="hidden items-center gap-space-3 md:flex">
-          <ButtonLink to="/login" variant="ghost" size="sm">
-            Log in
-          </ButtonLink>
-          <ButtonLink to="/signup" variant="primary" size="sm">
-            Open a wallet
-            <Icon
-              name="arrow-right"
-              size={16}
-              className="transition-transform duration-fast group-hover:translate-x-0.5"
-            />
-          </ButtonLink>
+          {isAuthenticated ? (
+            <>
+              <ButtonLink to="/dashboard" variant="ghost" size="sm">
+                Dashboard
+              </ButtonLink>
+              {hasRole('admin') && (
+                <ButtonLink to="/admin" variant="secondary" size="sm">
+                  Admin
+                </ButtonLink>
+              )}
+              <Button variant="ghost" size="sm" onClick={handleLogout}>
+                Log out
+              </Button>
+            </>
+          ) : (
+            <>
+              <ButtonLink to="/login" variant="ghost" size="sm">
+                Log in
+              </ButtonLink>
+              <ButtonLink to="/signup" variant="primary" size="sm">
+                Open a wallet
+                <Icon
+                  name="arrow-right"
+                  size={16}
+                  className="transition-transform duration-fast group-hover:translate-x-0.5"
+                />
+              </ButtonLink>
+            </>
+          )}
         </div>
 
         <button
@@ -113,13 +139,31 @@ export function Navbar() {
             ))}
           </ul>
           <div className="mt-space-4 flex flex-col gap-space-2 border-t border-hairline pt-space-4">
-            <ButtonLink to="/login" variant="secondary" fullWidth>
-              Log in
-            </ButtonLink>
-            <ButtonLink to="/signup" variant="primary" fullWidth>
-              Open a wallet
-              <Icon name="arrow-right" size={16} />
-            </ButtonLink>
+            {isAuthenticated ? (
+              <>
+                <ButtonLink to="/dashboard" variant="primary" fullWidth>
+                  Dashboard
+                </ButtonLink>
+                {hasRole('admin') && (
+                  <ButtonLink to="/admin" variant="secondary" fullWidth>
+                    Admin console
+                  </ButtonLink>
+                )}
+                <Button variant="secondary" fullWidth onClick={handleLogout}>
+                  Log out
+                </Button>
+              </>
+            ) : (
+              <>
+                <ButtonLink to="/login" variant="secondary" fullWidth>
+                  Log in
+                </ButtonLink>
+                <ButtonLink to="/signup" variant="primary" fullWidth>
+                  Open a wallet
+                  <Icon name="arrow-right" size={16} />
+                </ButtonLink>
+              </>
+            )}
           </div>
         </nav>
       )}

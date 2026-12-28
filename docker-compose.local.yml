@@ -1,0 +1,11 @@
+# Optional local overlay exposing PostgreSQL on loopback for local tools (psql, TablePlus, pgAdmin).
+# Never use this overlay in staging or production.
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
+  caddy:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+      - "127.0.0.1:443:443/udp"

@@ -319,7 +319,7 @@ paths:
   /wallets/{id}/top-up:
     post:
       tags: [Wallets]
-      summary: Top up a wallet using a simulated provider
+      summary: Top up a verified account wallet using a simulated provider
       security:
         - bearerAuth: []
       parameters:
@@ -753,6 +753,135 @@ paths:
         '201': { description: Adjustment applied }
 
   /admin/audit-log:
+    get:
+      tags: [Admin]
+      summary: Query append-only audit log
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Limit'
+        - name: action
+          in: query
+          schema: { type: string }
+      responses:
+        '200': { description: Paginated audit log entries }
+
+  /admin/users/{id}/freeze:
+    post:
+      tags: [Admin]
+      summary: Freeze a user account and its wallets
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Account status updated }
+
+  /admin/users/{id}/unfreeze:
+    post:
+      tags: [Admin]
+      summary: Unfreeze a user account and its wallets
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Account status updated }
+
+  /admin/users/{id}/verify:
+    post:
+      tags: [Admin]
+      summary: Verify an account for top-ups
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: User suspended }
+
+        responses:
+          '200': { description: User verified }
+
+  /admin/admins:
+    post:
+      tags: [Admin]
+      summary: Create a verified administrator and wallet
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, maxLength: 100 }
+                email: { type: string, format: email }
+                password: { type: string, format: password, writeOnly: true }
+      responses:
+        '201': { description: Administrator created }
+
+  /admin/admins/{id}:
+    delete:
+      tags: [Admin]
+      summary: Demote an administrator to an ordinary user
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidId'
+      responses:
+        '200': { description: Administrator demoted }
+
+  /admin/wallets/{id}/adjust:
+    post:
+      tags: [Admin]
+      summary: Credit or debit a wallet using a signed amount
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, reason]
+              properties:
+                amount: { type: string, example: '-5.00' }
+                reason: { type: string }
+      responses:
+        '201': { description: Adjustment applied }
+
+  /admin/audit-logs:
     get:
       tags: [Admin]
       summary: Query append-only audit log

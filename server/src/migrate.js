@@ -15,6 +15,17 @@ async function loadMigrations(client, files) {
     const opening = migrations.find((m) => path.basename(m.id) === '009_ledger_opening_balances.js');
     opening.id = path.join(path.dirname(opening.id), oldName + '.js');
   }
+  // Early dev databases ran the verification migration before email protection.
+  // Preserve that history and apply both the missing protection and the 012 additions.
+  const legacy = '011_rbac_verification_and_freeze';
+  const prior = await client.query('SELECT 1 FROM pgmigrations WHERE name = $1', [legacy]);
+  if (prior.rowCount) {
+    const protection = migrations.find((m) => path.basename(m.id) === '011_protect_payer_email.js');
+    // The runner sorts by filename after loading. Keep the old 011 first on this path.
+    protection.id = path.join(path.dirname(protection.id), '012_protect_payer_email.js');
+    const verification = migrations.find((m) => path.basename(m.id) === '012_rbac_verification_and_freeze.js');
+    migrations.push({ ...verification, id: path.join(path.dirname(verification.id), legacy + '.js') });
+  }
   return migrations;
 }
 

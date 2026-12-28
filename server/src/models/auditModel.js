@@ -43,16 +43,32 @@ async function log(entry, client) {
   await pool.query(INSERT_SQL, params(entry));
 }
 
-async function list({ limit, offset, action }) {
+async function list({ limit = 50, offset = 0, action, actorId, from, to }) {
   const r = await pool.query(
     `SELECT id, actor_user_id, action, entity_type, entity_id, metadata, ip, user_agent, request_id, created_at
      FROM audit_log
      WHERE ($3::text IS NULL OR action = $3)
+       AND ($4::uuid IS NULL OR actor_user_id = $4)
+       AND ($5::timestamptz IS NULL OR created_at >= $5)
+       AND ($6::timestamptz IS NULL OR created_at <= $6)
      ORDER BY created_at DESC
      LIMIT $1 OFFSET $2`,
-    [limit, offset, action || null],
+    [limit, offset, action || null, actorId || null, from || null, to || null],
   );
   return r.rows;
 }
 
-module.exports = { log, list, contextFrom };
+async function count({ action, actorId, from, to }) {
+  const r = await pool.query(
+    `SELECT COUNT(*)::int AS total
+     FROM audit_log
+     WHERE ($1::text IS NULL OR action = $1)
+       AND ($2::uuid IS NULL OR actor_user_id = $2)
+       AND ($3::timestamptz IS NULL OR created_at >= $3)
+       AND ($4::timestamptz IS NULL OR created_at <= $4)`,
+    [action || null, actorId || null, from || null, to || null],
+  );
+  return r.rows[0].total;
+}
+
+module.exports = { log, list, count, contextFrom };

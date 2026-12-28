@@ -109,6 +109,12 @@ const config = {
   docs: {
     enabled: process.env.DEPLOY_ENV === 'staging' && bool('ENABLE_API_DOCS', false),
   },
+
+  adminSeed: {
+    name: (process.env.ADMIN_NAME || '').trim(),
+    password: process.env.ADMIN_PASSWORD || '',
+    email: (process.env.ADMIN_EMAIL || 'admin@paynext.local').trim().toLowerCase(),
+  },
 };
 
 /**

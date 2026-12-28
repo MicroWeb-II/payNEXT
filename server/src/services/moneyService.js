@@ -95,6 +95,7 @@ async function lockWallets(client, ids) {
 function assertUsableWallet(wallet, { userId, label = 'Wallet' } = {}) {
   if (!wallet) throw new ApiError(`${label} not found`, 404);
   if (userId && wallet.user_id !== userId) throw new ApiError('Not your wallet', 403);
+  if (wallet.is_frozen) throw new ApiError(`${label} is frozen`, 409);
   if (wallet.status !== 'active') throw new ApiError(`${label} is ${wallet.status}`, 409);
   return wallet;
 }

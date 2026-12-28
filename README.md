@@ -34,7 +34,7 @@ The application runs as a Docker-based multi-container system.
 
 ## 🛠️ Tech Stack
 
-- **Frontend**: HTML, CSS, JavaScript served by Nginx
+- **Frontend**: React and TypeScript built with Vite in web/ and served by Nginx
 - **Backend**: Node.js 24, Express 4, MVC with a service layer
 - **Database**: PostgreSQL 16 with versioned `node-pg-migrate` migrations
 - **Reverse proxy**: Caddy 2 with automatic HTTPS (Let's Encrypt)
@@ -71,15 +71,21 @@ cp .env.example .env            # DOMAIN=localhost, IMAGE_TAG=local
 docker compose up -d --build
 ```
 
-Keep `ALLOWED_ORIGINS=https://localhost` for the default local setup. If you change the address, use the exact browser origin including the scheme and any nonstandard port.
+Open <https://localhost> and accept the local Caddy certificate warning. Keep the browser origin in ALLOWED_ORIGINS in sync with the address you use.
 
-Open <https://localhost> (Caddy uses its internal CA for `localhost`, so accept the certificate warning). To make yourself an admin after registering:
+New users need admin verification before adding money. To create an initial administrator, set ADMIN_NAME, ADMIN_EMAIL and a unique ADMIN_PASSWORD in your local .env before startup. Leave all three blank to skip bootstrap. Existing accounts are never promoted by bootstrap. To promote an existing registered user instead:
 
 ```bash
 docker compose exec api node scripts/promote-admin.js you@example.com
 ```
 
 Stop with `docker compose down`. Add `-v` only if you want to delete the local database.
+
+The React app uses /login, /signup, /dashboard and /admin. The separate client/ app is retained for compatibility tests. Migration 012 adds verification and freeze flags. Back up the database before upgrading and keep the existing payer email key. Accounts from earlier versions start unverified.
+
+The versioned API is documented in `docs/openapi.yaml`. Compatibility routes include `/api/me`, `/api/wallet/add-money`, `/api/wallet/transfer`, `/api/wallet/transactions` and `/api/admin/*`.
+
+To include the React browser test locally, build `web/` with `npm ci` and `npm run build`, then set `PW_TEST_WEB=1` when running `npm run test:e2e` in `server/` against a disposable test database. CI runs both clients.
 
 ### Tests
 

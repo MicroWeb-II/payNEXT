@@ -132,6 +132,18 @@ const login = async (req, res, next) => {
       return res.status(403).json({ success: false, error: `Account is ${user.status}` });
     }
 
+    if (user.is_frozen) {
+      await audit.log({
+        ...ctx,
+        actorUserId: user.id,
+        action: 'login_failure',
+        entityType: 'user',
+        entityId: user.id,
+        metadata: { reason: 'account_frozen' },
+      });
+      return res.status(403).json({ success: false, error: 'Account is frozen' });
+    }
+
     const refresh = await refreshTokens.issue(user.id, { ip: ctx.ip, userAgent: ctx.userAgent });
     await audit.log({ ...ctx, actorUserId: user.id, action: 'login_success', entityType: 'user', entityId: user.id });
 
@@ -163,7 +175,7 @@ const refresh = async (req, res, next) => {
     }
 
     const user = await userModel.findById(rotated.userId);
-    if (!user || user.status !== 'active') {
+    if (!user || user.status !== 'active' || user.is_frozen) {
       await refreshTokens.revokeFamily(rotated.familyId, 'account_inactive');
       clearRefreshCookie(res);
       return res.status(401).json({ success: false, error: 'Session is no longer valid' });

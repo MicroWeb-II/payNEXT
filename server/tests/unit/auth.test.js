@@ -3,7 +3,7 @@ jest.mock('../../src/models/userModel', () => ({ findById: jest.fn() }));
 const jwt = require('jsonwebtoken');
 const userModel = require('../../src/models/userModel');
 const config = require('../../src/config/env');
-const { requireAuth, requireRole, signToken, verifyToken } = require('../../src/middleware/auth');
+const { requireAuth, requireRole, requireVerified, signToken, verifyToken } = require('../../src/middleware/auth');
 
 function response() {
   const res = { status: jest.fn(), json: jest.fn(), set: jest.fn() };
@@ -13,7 +13,15 @@ function response() {
 }
 
 const request = (token) => ({ headers: token ? { authorization: `Bearer ${token}` } : {} });
-const activeUser = { id: 'user-1', email: 'user@example.com', role: 'user', status: 'active', full_name: 'User' };
+const activeUser = {
+  id: 'user-1',
+  email: 'user@example.com',
+  role: 'user',
+  status: 'active',
+  full_name: 'User',
+  is_verified: false,
+  is_frozen: false,
+};
 
 beforeEach(() => userModel.findById.mockReset());
 
@@ -22,7 +30,14 @@ describe('signToken / verifyToken', () => {
     const token = signToken(activeUser);
     const decoded = jwt.decode(token, { complete: true });
     expect(decoded.header.alg).toBe('HS256');
-    expect(decoded.payload).toMatchObject({ sub: 'user-1', typ: 'access', iss: 'paynext-api', aud: 'paynext-client' });
+    expect(decoded.payload).toMatchObject({
+      sub: 'user-1',
+      role: 'user',
+      is_verified: false,
+      typ: 'access',
+      iss: 'paynext-api',
+      aud: 'paynext-client',
+    });
     expect(decoded.payload.exp - decoded.payload.iat).toBe(config.auth.accessTokenTtlSeconds);
     expect(verifyToken(token).sub).toBe('user-1');
   });
@@ -61,10 +76,18 @@ describe('requireAuth', () => {
     await requireAuth(req, response(), next);
     expect(next).toHaveBeenCalledWith();
     // The role comes from the database, not the (stale) token.
-    expect(req.user).toEqual({ sub: 'user-1', email: 'user@example.com', role: 'admin', status: 'active', fullName: 'User' });
+    expect(req.user).toEqual({
+      sub: 'user-1',
+      email: 'user@example.com',
+      role: 'admin',
+      status: 'active',
+      fullName: 'User',
+      is_verified: false,
+      is_frozen: false,
+    });
   });
 
-  test('rejects deleted and suspended accounts', async () => {
+  test('rejects deleted, suspended and frozen accounts', async () => {
     userModel.findById.mockResolvedValueOnce(undefined);
     const gone = response();
     await requireAuth(request(signToken(activeUser)), gone, jest.fn());
@@ -74,6 +97,12 @@ describe('requireAuth', () => {
     const suspended = response();
     await requireAuth(request(signToken(activeUser)), suspended, jest.fn());
     expect(suspended.status).toHaveBeenCalledWith(403);
+
+    userModel.findById.mockResolvedValueOnce({ ...activeUser, is_frozen: true });
+    const frozen = response();
+    await requireAuth(request(signToken(activeUser)), frozen, jest.fn());
+    expect(frozen.status).toHaveBeenCalledWith(403);
+    expect(frozen.json).toHaveBeenCalledWith({ success: false, error: 'Account is frozen' });
   });
 
   test('passes database errors to the error handler', async () => {
@@ -86,12 +115,30 @@ describe('requireAuth', () => {
 });
 
 describe('requireRole', () => {
-  test('allows listed roles and forbids others', () => {
+  test('allows listed roles (case-insensitive) and forbids others', () => {
     const next = jest.fn();
-    requireRole('admin')({ user: { role: 'admin' } }, response(), next);
+    requireRole('ADMIN')({ user: { role: 'admin' } }, response(), next);
     expect(next).toHaveBeenCalled();
     const res = response();
-    requireRole('admin')({ user: { role: 'user' } }, res, jest.fn());
+    requireRole('ADMIN')({ user: { role: 'user' } }, res, jest.fn());
     expect(res.status).toHaveBeenCalledWith(403);
+  });
+});
+
+describe('requireVerified', () => {
+  test('blocks unverified users and allows verified users', () => {
+    const next = jest.fn();
+    requireVerified({ user: { is_verified: true } }, response(), next);
+    expect(next).toHaveBeenCalled();
+
+    const res = response();
+    const blockedNext = jest.fn();
+    requireVerified({ user: { is_verified: false } }, res, blockedNext);
+    expect(blockedNext).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      success: false,
+      error: 'Account not verified. Complete verification to add money.',
+    });
   });
 });

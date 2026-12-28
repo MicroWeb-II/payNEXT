@@ -12,6 +12,7 @@ try {
 const app = require('./app');
 const pool = require('./config/db');
 const migrate = require('./migrate');
+const { bootstrapAdmin } = require('./services/bootstrapAdmin');
 const idempotencyStore = require('./services/idempotencyStore');
 const refreshTokenService = require('./services/refreshTokenService');
 
@@ -35,6 +36,7 @@ async function housekeeping() {
 
 async function start() {
   await migrate();
+  if (config.adminSeed.name || config.adminSeed.password) await bootstrapAdmin();
 
   const server = app.listen(config.port, () => {
     logger.info({ port: config.port, env: config.nodeEnv }, 'payNEXT API listening');

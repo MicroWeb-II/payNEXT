@@ -1,8 +1,10 @@
 import { type FormEvent, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthLayout } from '../components/AuthLayout';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
+import { ApiClientError } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useDocumentMeta } from '../lib/useDocumentMeta';
 
 export function LoginPage() {
@@ -12,17 +14,22 @@ export function LoginPage() {
   });
 
   const navigate = useNavigate();
-  const [identifier, setIdentifier] = useState('');
+  const location = useLocation();
+  const { login } = useAuth();
+  const redirectTo = (location.state as { from?: string } | null)?.from || '/dashboard';
+
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const handleSubmit = (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setNotice('');
-    if (!identifier.trim()) {
-      setError('Please enter the email or phone number linked to your wallet.');
+    if (!email.trim()) {
+      setError('Please enter the email address linked to your wallet.');
       return;
     }
     if (!password) {
@@ -30,7 +37,19 @@ export function LoginPage() {
       return;
     }
     setError('');
-    navigate('/dashboard');
+    setSubmitting(true);
+    try {
+      const user = await login({ email: email.trim().toLowerCase(), password });
+      if (redirectTo === '/admin' && user.role !== 'admin') {
+        navigate('/dashboard', { replace: true });
+      } else {
+        navigate(redirectTo, { replace: true });
+      }
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to sign in right now.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -45,19 +64,19 @@ export function LoginPage() {
 
         <form onSubmit={handleSubmit} noValidate className="mt-space-6 space-y-space-5">
           <div>
-            <label htmlFor="login-identifier" className="block text-body-sm font-medium text-ink">
-              Email or phone number
+            <label htmlFor="login-email" className="block text-body-sm font-medium text-ink">
+              Email address
             </label>
             <input
-              id="login-identifier"
-              type="text"
+              id="login-email"
+              type="email"
               autoComplete="username"
-              value={identifier}
+              value={email}
               onChange={(e) => {
-                setIdentifier(e.target.value);
+                setEmail(e.target.value);
                 setError('');
               }}
-              placeholder="you@example.com or +880 17..."
+              placeholder="you@example.com"
               className="mt-space-2 block w-full rounded-button border border-hairline bg-canvas px-space-4 py-space-3 text-body-sm text-ink placeholder:text-ink-muted focus:border-brand-button focus:outline-none focus:ring-2 focus:ring-brand-border"
             />
           </div>
@@ -70,7 +89,7 @@ export function LoginPage() {
               <button
                 type="button"
                 onClick={() =>
-                  setNotice('Password reset instructions would be sent in a live environment.')
+                  setNotice('Contact your administrator or support to reset your password.')
                 }
                 className="rounded text-caption font-medium text-brand-button hover:text-brand-hover"
               >
@@ -119,8 +138,8 @@ export function LoginPage() {
             </p>
           )}
 
-          <Button type="submit" variant="primary" size="lg" fullWidth>
-            Continue
+          <Button type="submit" variant="primary" size="lg" fullWidth disabled={submitting}>
+            {submitting ? 'Signing in...' : 'Continue'}
             <Icon
               name="arrow-right"
               size={18}
@@ -128,27 +147,6 @@ export function LoginPage() {
             />
           </Button>
         </form>
-
-        <div className="my-space-6 flex items-center gap-space-3 text-caption text-ink-muted">
-          <span className="h-px flex-1 bg-hairline" aria-hidden="true" />
-          <span>or continue with</span>
-          <span className="h-px flex-1 bg-hairline" aria-hidden="true" />
-        </div>
-
-        <div className="grid grid-cols-2 gap-space-3">
-          <Button
-            variant="secondary"
-            onClick={() => setNotice('Google sign-in is preview-only in this demo.')}
-          >
-            Google
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => setNotice('Apple sign-in is preview-only in this demo.')}
-          >
-            Apple
-          </Button>
-        </div>
 
         <p className="mt-space-6 text-center text-body-sm text-ink-secondary">
           New to payNEXT?{' '}

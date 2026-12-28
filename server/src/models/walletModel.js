@@ -54,8 +54,24 @@ async function findByNumber(walletNumber, db = pool) {
 }
 
 async function setStatus(client, id, status) {
-  const r = await client.query('UPDATE wallets SET status = $2 WHERE id = $1 RETURNING *', [id, status]);
+  const r = await client.query(
+    'UPDATE wallets SET status = $2::wallet_status, is_frozen = ($2::wallet_status = \'frozen\'::wallet_status) WHERE id = $1 RETURNING *',
+    [id, status],
+  );
   return r.rows[0];
+}
+
+async function setFrozenForUser(client, userId, frozen) {
+  const nextStatus = frozen ? 'frozen' : 'active';
+  const r = await client.query(
+    `UPDATE wallets
+     SET status = $2::wallet_status, is_frozen = $3, frozen_by_user = $3
+     WHERE user_id = $1
+       AND (($3 AND status = 'active') OR (NOT $3 AND status = 'frozen' AND frozen_by_user))
+     RETURNING *`,
+    [userId, nextStatus, Boolean(frozen)],
+  );
+  return r.rows;
 }
 
 module.exports = {
@@ -64,6 +80,7 @@ module.exports = {
   findById,
   findByNumber,
   setStatus,
+  setFrozenForUser,
   generateWalletNumber,
   MAX_WALLET_NUMBER_ATTEMPTS,
 };

@@ -20,17 +20,30 @@ app.use(requestContext);
 app.use(helmet());
 
 const allowedOrigins = new Set(config.cors.allowedOrigins);
+const corsBaseOptions = {
+  credentials: true,
+  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id'],
+  exposedHeaders: ['X-Request-Id', 'Idempotent-Replayed', 'RateLimit', 'RateLimit-Policy', 'Retry-After'],
+  maxAge: 600,
+};
 app.use(
-  cors({
-    origin(origin, callback) {
-      // Same-origin requests and non-browser clients send no Origin header.
-      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
-      return callback(new ApiError('Origin not allowed by CORS policy', 403));
-    },
-    credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id'],
-    exposedHeaders: ['X-Request-Id', 'Idempotent-Replayed', 'RateLimit', 'RateLimit-Policy', 'Retry-After'],
-    maxAge: 600,
+  cors((req, callback) => {
+    const origin = req.get('Origin');
+    // Non-browser clients omit Origin.
+    if (!origin) return callback(null, { ...corsBaseOptions, origin: true });
+
+    // Browsers send Origin on same-origin POST/PUT/PATCH/DELETE requests;
+    // allow exact same-origin requests without granting cross-origin CORS headers.
+    const host = req.get('Host');
+    if (host && origin === `${req.protocol}://${host}`) {
+      return callback(null, { ...corsBaseOptions, origin: false });
+    }
+
+    if (allowedOrigins.has(origin)) {
+      return callback(null, { ...corsBaseOptions, origin: true });
+    }
+
+    return callback(new ApiError('Origin not allowed by CORS policy', 403));
   }),
 );
 
@@ -58,6 +71,7 @@ if (config.metrics.enabled) {
 }
 
 app.use('/api/v1', routes);
+app.use('/api', require('./routes/compatRoutes'));
 
 app.use((req, res) => res.status(404).json({ success: false, error: 'Route not found' }));
 app.use(errorHandler);

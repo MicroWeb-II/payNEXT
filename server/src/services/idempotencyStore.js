@@ -92,7 +92,7 @@ async function begin(userId, key, endpoint, requestHash) {
     return { state: 'replay', status: record.response_status, body: email.mapReplay(record.response_body, email.open) };
   }
 
-  if (endpoint === TRANSFER_ENDPOINT) {
+  if (endpoint === TRANSFER_ENDPOINT || endpoint === '/api/wallet/transfer') {
     const reclaimed = await pool.query(
       `UPDATE idempotency_keys
           SET processing_token = gen_random_uuid()
