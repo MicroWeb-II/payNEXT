@@ -29,6 +29,7 @@ jobs:
       - name: Required files
         run: |
           for f in docker-compose.yml docker-compose.blue-green.yml Caddyfile Caddyfile.template .env.example \
+                   web/Dockerfile web/nginx.conf web/security-headers.conf \
                    client/Dockerfile client/nginx.conf server/Dockerfile server/migrations/001_init.js \
                    ops/deploy/deploy.sh ops/deploy/fetch-secrets.sh ops/secrets/fetch-secrets.sh \
                    ops/secrets/entrypoint.sh ops/caddy/render-caddyfile.sh \
@@ -222,7 +223,7 @@ jobs:
           - component: api
             context: server
           - component: web
-            context: client
+            context: web
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
