@@ -1,28 +1,160 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RequireRole } from '../components/RouteGuards';
+import { AuthProvider } from '../lib/auth';
 import { DashboardPage } from '../pages/DashboardPage';
 
-describe('DashboardPage interactions', () => {
-  it('switches currency, filters activity, and renders the empty state', async () => {
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function mockAuthenticatedUser(role: 'user' | 'merchant' | 'admin') {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            user: {
+              id: 'u1',
+              email: 'test@paynext.local',
+              full_name: 'Test User',
+              role,
+              status: 'active',
+            },
+            token: 'jwt-token',
+          },
+        });
+      }
+      if (url.endsWith('/api/v1/wallets')) {
+        return jsonResponse({
+          success: true,
+          data: [
+            {
+              id: 'w-usd',
+              user_id: 'u1',
+              wallet_number: 'PAYNX-111111',
+              currency: 'USD',
+              balance: '125.50',
+              status: 'active',
+            },
+            {
+              id: 'w-bdt',
+              user_id: 'u1',
+              wallet_number: 'PAYNX-222222',
+              currency: 'BDT',
+              balance: '2400.00',
+              status: 'active',
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/v1/history')) {
+        return jsonResponse({
+          success: true,
+          data: [
+            {
+              id: 't1',
+              wallet_id: 'w-usd',
+              type: 'top_up',
+              amount: '150.00',
+              balance_after: '150.00',
+              currency: 'USD',
+              created_at: new Date().toISOString(),
+            },
+            {
+              id: 't2',
+              wallet_id: 'w-usd',
+              type: 'transfer_out',
+              amount: '24.50',
+              balance_after: '125.50',
+              currency: 'USD',
+              created_at: new Date().toISOString(),
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/api/v1/payment-requests')) {
+        return jsonResponse({ success: true, data: [] });
+      }
+      if (url.endsWith('/api/v1/merchants')) {
+        return jsonResponse({
+          success: true,
+          data: [{ id: 'm1', name: 'Roast & Co.', status: 'active' }],
+        });
+      }
+      return jsonResponse({ success: false, error: 'Not found' }, 404);
+    }),
+  );
+}
+
+describe('DashboardPage live API & RBAC', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('loads real wallet balances, switches currencies, filters activity, and hides Admin for standard users', async () => {
+    mockAuthenticatedUser('user');
     const user = userEvent.setup();
     render(
-      <MemoryRouter>
-        <DashboardPage />
-      </MemoryRouter>,
+      <AuthProvider>
+        <MemoryRouter>
+          <DashboardPage />
+        </MemoryRouter>
+      </AuthProvider>,
     );
 
-    expect(screen.getByTestId('dashboard-balance')).toHaveTextContent('৳48,250.00');
-    await user.click(screen.getByRole('button', { name: 'USD' }));
-    expect(screen.getByTestId('dashboard-balance')).toHaveTextContent('$');
+    expect(await screen.findByTestId('dashboard-balance')).toHaveTextContent('$125.50');
+    expect(screen.queryByRole('link', { name: /^admin$/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'BDT' }));
+    expect(await screen.findByTestId('dashboard-balance')).toHaveTextContent('৳2,400.00');
 
     await user.click(screen.getByRole('button', { name: 'Received' }));
-    expect(screen.getByText('Nadia Rahman')).toBeInTheDocument();
-    expect(screen.queryByText('Roast & Co.')).not.toBeInTheDocument();
+    expect(screen.getByText('Top Up')).toBeInTheDocument();
+    expect(screen.queryByText('Transfer Out')).not.toBeInTheDocument();
+  });
 
-    await user.click(screen.getByRole('button', { name: /empty view/i }));
-    expect(screen.getByText(/no transactions match this filter/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /add money to get started/i })).toBeInTheDocument();
+  it('blocks non-admin users from /admin via RequireRole', async () => {
+    mockAuthenticatedUser('user');
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/admin']}>
+          <Routes>
+            <Route
+              path="/admin"
+              element={
+                <RequireRole roles={['admin']}>
+                  <div>Secret Admin View</div>
+                </RequireRole>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: /access denied/i })).toBeInTheDocument();
+    expect(screen.queryByText('Secret Admin View')).not.toBeInTheDocument();
+  });
+
+  it('shows Admin link for admin role', async () => {
+    mockAuthenticatedUser('admin');
+    render(
+      <AuthProvider>
+        <MemoryRouter>
+          <DashboardPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole('link', { name: /^admin$/i })).toHaveAttribute('href', '/admin');
   });
 });

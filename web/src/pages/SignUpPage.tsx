@@ -1,107 +1,87 @@
-import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useRef, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthLayout } from '../components/AuthLayout';
 import { BrandLogo } from '../components/BrandLogo';
 import { Button, ButtonLink } from '../components/Button';
 import { Icon } from '../components/Icon';
+import { ApiClientError, type Wallet } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { useDocumentMeta } from '../lib/useDocumentMeta';
 
-type Step = 1 | 2 | 3;
+type Step = 1 | 2;
 
 const STEP_LABELS: { step: Step; label: string }[] = [
   { step: 1, label: 'Details' },
-  { step: 2, label: 'Verify' },
-  { step: 3, label: 'Ready' },
+  { step: 2, label: 'Ready' },
 ];
 
 export function SignUpPage() {
   useDocumentMeta({
     title: 'Open a wallet — payNEXT',
-    description: 'Create your free payNEXT digital wallet in three quick steps.',
+    description: 'Create your free payNEXT digital wallet connected to your PostgreSQL ledger.',
   });
 
+  const { register } = useAuth();
   const [step, setStep] = useState<Step>(1);
-  const [contact, setContact] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [detailsError, setDetailsError] = useState('');
-  const [providerNotice, setProviderNotice] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [createdWallet, setCreatedWallet] = useState<Wallet | null>(null);
 
-  const [otp, setOtp] = useState<string[]>(['', '', '', '', '', '']);
-  const [otpError, setOtpError] = useState('');
-  const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const hasLength = password.length >= 8;
+  const hasLetter = /[A-Za-z]/.test(password);
+  const hasNumber = /\d/.test(password);
+  const isStrongEnough = hasLength && hasLetter && hasNumber;
+  const strengthScore =
+    (hasLength ? 50 : Math.min(45, password.length * 6)) +
+    (hasLetter ? 25 : 0) +
+    (hasNumber ? 25 : 0);
 
-  const isStrongEnough = password.length >= 8;
-  const strengthPercent = Math.min(100, Math.round((password.length / 8) * 100));
-
-  const handleDetailsSubmit = (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setProviderNotice('');
-    const trimmed = contact.trim();
-    if (!trimmed) {
-      setDetailsError('Please enter your phone number or email address to continue.');
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedPhone = phone.trim();
+
+    if (!trimmedName) {
+      setError('Please enter your full name.');
       return;
     }
-    const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
-    const looksLikePhone = /^\+?[0-9\s-]{8,15}$/.test(trimmed);
-    if (!looksLikeEmail && !looksLikePhone) {
-      setDetailsError('That doesn’t look like a valid email or phone number yet.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
       return;
     }
-    if (password.length < 8) {
-      setDetailsError(
-        'Use at least 8 characters for your password so your wallet stays protected.',
+    if (!isStrongEnough) {
+      setError('Password must be at least 8 characters and include a letter and a number.');
+      return;
+    }
+
+    setError('');
+    setSubmitting(true);
+    try {
+      const result = await register({
+        fullName: trimmedName,
+        email: trimmedEmail,
+        phone: trimmedPhone || undefined,
+        password,
+      });
+      setCreatedWallet(result.wallet);
+      setStep(2);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : 'Unable to create your account right now.',
       );
-      return;
+    } finally {
+      setSubmitting(false);
     }
-    setDetailsError('');
-    setStep(2);
-    window.setTimeout(() => otpRefs.current[0]?.focus(), 20);
-  };
-
-  const handleOtpChange = (index: number, raw: string) => {
-    const digit = raw.replace(/\D/g, '').slice(-1);
-    const next = [...otp];
-    next[index] = digit;
-    setOtp(next);
-    setOtpError('');
-    if (digit && index < 5) {
-      otpRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleOtpKeyDown = (index: number, event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Backspace' && !otp[index] && index > 0) {
-      otpRefs.current[index - 1]?.focus();
-    }
-  };
-
-  const handleOtpPaste = (event: ClipboardEvent<HTMLInputElement>) => {
-    const digits = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6).split('');
-    if (digits.length === 0) return;
-    event.preventDefault();
-    const next = ['', '', '', '', '', ''];
-    digits.forEach((d, i) => {
-      next[i] = d;
-    });
-    setOtp(next);
-    setOtpError('');
-    otpRefs.current[Math.min(digits.length, 5)]?.focus();
-  };
-
-  const handleVerifySubmit = (event: FormEvent) => {
-    event.preventDefault();
-    if (otp.some((d) => d === '')) {
-      setOtpError('Please enter all 6 digits from your verification code.');
-      return;
-    }
-    setOtpError('');
-    setStep(3);
   };
 
   return (
     <AuthLayout>
-      {/* 3-step pill progress */}
       <nav aria-label="Sign-up progress" className="mb-space-8">
         <ol className="flex items-center gap-space-2">
           {STEP_LABELS.map((item) => {
@@ -134,24 +114,60 @@ export function SignUpPage() {
             Create your free wallet
           </h1>
           <p className="mt-space-2 text-body-sm text-ink-secondary">
-            Start with your phone number or email. We&rsquo;ll send a quick 6-digit code to verify.
+            Register an account to receive your instant USD wallet number (`PAYNX-xxxxxx`).
           </p>
 
-          <form onSubmit={handleDetailsSubmit} noValidate className="mt-space-6 space-y-space-5">
+          <form onSubmit={handleSubmit} noValidate className="mt-space-6 space-y-space-4">
             <div>
-              <label htmlFor="signup-contact" className="block text-body-sm font-medium text-ink">
-                Phone number or email
+              <label htmlFor="signup-name" className="block text-body-sm font-medium text-ink">
+                Full name
               </label>
               <input
-                id="signup-contact"
+                id="signup-name"
                 type="text"
-                autoComplete="username"
-                value={contact}
+                autoComplete="name"
+                value={fullName}
                 onChange={(e) => {
-                  setContact(e.target.value);
-                  setDetailsError('');
+                  setFullName(e.target.value);
+                  setError('');
                 }}
-                placeholder="you@example.com or +880 17..."
+                placeholder="Nadia Rahman"
+                className="mt-space-2 block w-full rounded-button border border-hairline bg-canvas px-space-4 py-space-3 text-body-sm text-ink placeholder:text-ink-muted focus:border-brand-button focus:outline-none focus:ring-2 focus:ring-brand-border"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="signup-email" className="block text-body-sm font-medium text-ink">
+                Email address
+              </label>
+              <input
+                id="signup-email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setError('');
+                }}
+                placeholder="you@example.com"
+                className="mt-space-2 block w-full rounded-button border border-hairline bg-canvas px-space-4 py-space-3 text-body-sm text-ink placeholder:text-ink-muted focus:border-brand-button focus:outline-none focus:ring-2 focus:ring-brand-border"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="signup-phone" className="block text-body-sm font-medium text-ink">
+                Phone number <span className="text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="signup-phone"
+                type="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  setError('');
+                }}
+                placeholder="+880 1700 000000"
                 className="mt-space-2 block w-full rounded-button border border-hairline bg-canvas px-space-4 py-space-3 text-body-sm text-ink placeholder:text-ink-muted focus:border-brand-button focus:outline-none focus:ring-2 focus:ring-brand-border"
               />
             </div>
@@ -168,9 +184,9 @@ export function SignUpPage() {
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
-                    setDetailsError('');
+                    setError('');
                   }}
-                  placeholder="At least 8 characters"
+                  placeholder="At least 8 characters, letter + number"
                   className="block w-full rounded-button border border-hairline bg-canvas py-space-3 pl-space-4 pr-12 text-body-sm text-ink placeholder:text-ink-muted focus:border-brand-button focus:outline-none focus:ring-2 focus:ring-brand-border"
                 />
                 <button
@@ -188,10 +204,10 @@ export function SignUpPage() {
                   <div
                     role="progressbar"
                     aria-label="Password strength"
-                    aria-valuenow={password.length}
+                    aria-valuenow={strengthScore}
                     aria-valuemin={0}
-                    aria-valuemax={8}
-                    style={{ width: `${strengthPercent}%` }}
+                    aria-valuemax={100}
+                    style={{ width: `${strengthScore}%` }}
                     className={`h-full rounded-pill transition-all duration-base ease-standard ${
                       isStrongEnough ? 'bg-success' : 'bg-brand-primary'
                     }`}
@@ -203,25 +219,23 @@ export function SignUpPage() {
                   }`}
                 >
                   {isStrongEnough
-                    ? 'Great — password meets the 8-character minimum.'
-                    : `${Math.max(0, 8 - password.length)} more character${
-                        8 - password.length === 1 ? '' : 's'
-                      } to reach a strong baseline.`}
+                    ? 'Password meets security requirements.'
+                    : 'Use at least 8 characters with one letter and one number.'}
                 </p>
               </div>
             </div>
 
-            {detailsError && (
+            {error && (
               <p
                 role="alert"
                 className="rounded-button border border-error bg-surface px-space-3 py-space-2 text-body-sm text-ink"
               >
-                {detailsError}
+                {error}
               </p>
             )}
 
-            <Button type="submit" variant="primary" size="lg" fullWidth>
-              Continue
+            <Button type="submit" variant="primary" size="lg" fullWidth disabled={submitting}>
+              {submitting ? 'Creating account...' : 'Create account'}
               <Icon
                 name="arrow-right"
                 size={18}
@@ -229,33 +243,6 @@ export function SignUpPage() {
               />
             </Button>
           </form>
-
-          <div className="my-space-6 flex items-center gap-space-3 text-caption text-ink-muted">
-            <span className="h-px flex-1 bg-hairline" aria-hidden="true" />
-            <span>or continue with</span>
-            <span className="h-px flex-1 bg-hairline" aria-hidden="true" />
-          </div>
-
-          <div className="grid grid-cols-2 gap-space-3">
-            <Button
-              variant="secondary"
-              onClick={() => setProviderNotice('Google sign-up is preview-only in this demo.')}
-            >
-              Google
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => setProviderNotice('Apple sign-up is preview-only in this demo.')}
-            >
-              Apple
-            </Button>
-          </div>
-
-          {providerNotice && (
-            <p role="status" className="mt-space-3 text-center text-caption text-ink-secondary">
-              {providerNotice}
-            </p>
-          )}
 
           <p className="mt-space-6 text-center text-body-sm text-ink-secondary">
             Already have a wallet?{' '}
@@ -267,77 +254,21 @@ export function SignUpPage() {
       )}
 
       {step === 2 && (
-        <section aria-labelledby="signup-step2-title">
-          <button
-            type="button"
-            onClick={() => setStep(1)}
-            className="mb-space-4 inline-flex items-center gap-1.5 rounded-button text-body-sm font-medium text-ink-secondary hover:text-ink"
-          >
-            <Icon name="arrow-left" size={16} />
-            Back to details
-          </button>
-
-          <h1 id="signup-step2-title" className="text-h1-auth font-bold text-ink">
-            Verify your account
-          </h1>
-          <p className="mt-space-2 text-body-sm text-ink-secondary">
-            Enter the 6-digit code sent to <strong className="text-ink">{contact}</strong>. Any 6
-            digits work in this interactive preview.
-          </p>
-
-          <form onSubmit={handleVerifySubmit} noValidate className="mt-space-6 space-y-space-6">
-            <fieldset>
-              <legend className="sr-only">6-digit verification code</legend>
-              <div className="grid grid-cols-6 gap-space-2 sm:gap-space-3">
-                {otp.map((digit, index) => (
-                  <input
-                    key={index}
-                    ref={(el) => {
-                      otpRefs.current[index] = el;
-                    }}
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete={index === 0 ? 'one-time-code' : 'off'}
-                    maxLength={1}
-                    aria-label={`Digit ${index + 1}`}
-                    value={digit}
-                    onChange={(e) => handleOtpChange(index, e.target.value)}
-                    onKeyDown={(e) => handleOtpKeyDown(index, e)}
-                    onPaste={handleOtpPaste}
-                    className="h-12 w-full rounded-button border border-hairline bg-canvas text-center text-h3-card font-bold tabular-nums text-ink focus:border-brand-button focus:outline-none focus:ring-2 focus:ring-brand-border sm:h-14"
-                  />
-                ))}
-              </div>
-            </fieldset>
-
-            {otpError && (
-              <p
-                role="alert"
-                className="rounded-button border border-error bg-surface px-space-3 py-space-2 text-body-sm text-ink"
-              >
-                {otpError}
-              </p>
-            )}
-
-            <Button type="submit" variant="primary" size="lg" fullWidth>
-              Verify code
-            </Button>
-          </form>
-        </section>
-      )}
-
-      {step === 3 && (
-        <section aria-labelledby="signup-step3-title" role="status" className="text-center">
+        <section aria-labelledby="signup-step2-title" role="status" className="text-center">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-card border border-brand-border bg-brand-tint">
             <BrandLogo showWordmark={false} size="md" />
           </div>
-          <h1 id="signup-step3-title" className="mt-space-6 text-h1-auth font-bold text-ink">
+          <h1 id="signup-step2-title" className="mt-space-6 text-h1-auth font-bold text-ink">
             You&rsquo;re ready to send money.
           </h1>
           <p className="mx-auto mt-space-3 max-w-sm text-body-sm text-ink-secondary">
-            Your payNEXT wallet is verified and protected. Head to your dashboard to explore your
-            balance, QR code, and activity feed.
+            Your payNEXT account and wallet are created in PostgreSQL.
           </p>
+          {createdWallet && (
+            <p className="mt-space-4 inline-flex items-center gap-2 rounded-pill border border-brand-border bg-brand-tint px-space-4 py-space-2 text-body-sm font-semibold tabular-nums text-brand-button">
+              {createdWallet.wallet_number} ({createdWallet.currency})
+            </p>
+          )}
           <div className="mt-space-8">
             <ButtonLink to="/dashboard" variant="primary" size="lg" fullWidth>
               Go to dashboard

@@ -1,58 +1,94 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '../lib/auth';
 import { SignUpPage } from '../pages/SignUpPage';
 
-describe('SignUpPage 3-step flow', () => {
-  it('validates step 1, toggles password, advances OTP, and completes sign-up', async () => {
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('SignUpPage connected registration flow', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/auth/refresh')) {
+          return jsonResponse({ success: false, error: 'No session' }, 401);
+        }
+        if (url.endsWith('/api/v1/auth/register')) {
+          return jsonResponse(
+            {
+              success: true,
+              data: {
+                user: {
+                  id: 'u1',
+                  email: 'nadia@example.com',
+                  full_name: 'Nadia Rahman',
+                  role: 'user',
+                  status: 'active',
+                },
+                wallet: {
+                  id: 'w1',
+                  user_id: 'u1',
+                  wallet_number: 'PAYNX-123456',
+                  currency: 'USD',
+                  balance: '0.00',
+                  status: 'active',
+                },
+                token: 'access-token-123',
+              },
+            },
+            201,
+          );
+        }
+        return jsonResponse({ success: false, error: 'Not found' }, 404);
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('validates fields, enforces password policy, registers via API, and shows new wallet number', async () => {
     const user = userEvent.setup();
     render(
-      <MemoryRouter>
-        <SignUpPage />
-      </MemoryRouter>,
+      <AuthProvider>
+        <MemoryRouter>
+          <SignUpPage />
+        </MemoryRouter>
+      </AuthProvider>,
     );
 
     expect(screen.getByRole('heading', { name: /create your free wallet/i })).toBeInTheDocument();
 
-    // Validation on empty submit
-    await user.click(screen.getByRole('button', { name: /continue/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/phone number or email/i);
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/full name/i);
 
-    // Fill valid email + toggle password visibility
-    await user.type(screen.getByLabelText(/phone number or email/i), 'nadia@example.com');
+    await user.type(screen.getByLabelText(/full name/i), 'Nadia Rahman');
+    await user.type(screen.getByLabelText(/email address/i), 'nadia@example.com');
     const passwordInput = screen.getByLabelText(/^password$/i);
-    await user.type(passwordInput, 'short');
+    await user.type(passwordInput, 'onlyletters');
     await user.click(screen.getByRole('button', { name: /show password/i }));
     expect(passwordInput).toHaveAttribute('type', 'text');
 
-    await user.click(screen.getByRole('button', { name: /continue/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/at least 8 characters/i);
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/letter and a number/i);
 
-    await user.type(passwordInput, 'pass!');
-    expect(screen.getByText(/meets the 8-character minimum/i)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /continue/i }));
+    await user.type(passwordInput, '123');
+    expect(screen.getByText(/meets security requirements/i)).toBeInTheDocument();
 
-    // Step 2: OTP auto-advance
-    expect(screen.getByRole('heading', { name: /verify your account/i })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /verify code/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/all 6 digits/i);
-
-    const digit1 = screen.getByLabelText('Digit 1');
-    await user.type(digit1, '1');
-    expect(screen.getByLabelText('Digit 2')).toHaveFocus();
-    await user.type(screen.getByLabelText('Digit 2'), '2');
-    await user.type(screen.getByLabelText('Digit 3'), '3');
-    await user.type(screen.getByLabelText('Digit 4'), '4');
-    await user.type(screen.getByLabelText('Digit 5'), '5');
-    await user.type(screen.getByLabelText('Digit 6'), '6');
-
-    await user.click(screen.getByRole('button', { name: /verify code/i }));
-
-    // Step 3: Ready
+    await user.click(screen.getByRole('button', { name: /create account/i }));
     expect(
-      screen.getByRole('heading', { name: /you’re ready to send money/i }),
+      await screen.findByRole('heading', { name: /you’re ready to send money/i }),
     ).toBeInTheDocument();
+    expect(screen.getByText(/PAYNX-123456/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /go to dashboard/i })).toHaveAttribute(
       'href',
       '/dashboard',
