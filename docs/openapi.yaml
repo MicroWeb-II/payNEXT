@@ -6,10 +6,10 @@ info:
     REST API for the payNEXT digital wallet platform.
 
     ## Conventions
-    - **Authentication**: Access tokens are sent via `Authorization: Bearer <token>`. Refresh sessions use an `HttpOnly` cookie (`refreshToken`).
-    - **Idempotency**: Mutating money endpoints accept an `Idempotency-Key` header (UUID or opaque key up to 128 chars). Safe retries with the same key and payload replay the original response with `Idempotent-Replayed: true`.
-    - **Error envelope**: Errors return `{ "success": false, "error": "<message>" }` (and optional `details` array on validation failures).
-    - **Pagination**: List endpoints accept `page` (default `1`) and `limit` (default `20`, max `100`).
+    - **Authentication**: Access tokens are sent via `Authorization: Bearer <token>`. Refresh sessions use an `HttpOnly` cookie (`paynext_rt`).
+    - **Idempotency**: Mutating money endpoints accept an `Idempotency-Key` header (8-255 printable ASCII characters without spaces). Safe retries with the same key and payload replay the original response with `Idempotent-Replayed: true`.
+    - **Error envelope**: Errors return `{ "success": false, "error": "<message>" }` (and optional `errors` array on validation failures).
+    - **Pagination**: Paginated endpoints accept `offset` (default 0) and `limit` (maximum 100). The default limit is 20 for transaction lists, 50 for admin lists and 100 for /auth/users.
 servers:
   - url: /api/v1
     description: Current environment
@@ -32,7 +32,7 @@ components:
     refreshCookie:
       type: apiKey
       in: cookie
-      name: refreshToken
+      name: paynext_rt
 
   parameters:
     UuidId:
@@ -49,15 +49,17 @@ components:
       description: Unique key guaranteeing at-most-once execution for identical payloads.
       schema:
         type: string
-        minLength: 1
-        maxLength: 128
-    Page:
-      name: page
+        minLength: 8
+        maxLength: 255
+        pattern: '^[!-~]+$'
+    Offset:
+      name: offset
       in: query
       schema:
         type: integer
-        minimum: 1
-        default: 1
+        minimum: 0
+        maximum: 100000
+        default: 0
     Limit:
       name: limit
       in: query
@@ -65,7 +67,6 @@ components:
         type: integer
         minimum: 1
         maximum: 100
-        default: 20
 
   schemas:
     ErrorResponse:
@@ -77,14 +78,16 @@ components:
           example: false
         error:
           type: string
-        details:
+        errors:
           type: array
           items:
             type: object
             properties:
               field:
                 type: string
-              message:
+              location:
+                type: string
+              msg:
                 type: string
     HealthResponse:
       type: object
@@ -103,16 +106,21 @@ components:
     PaginationMeta:
       type: object
       properties:
-        page:
+        offset:
           type: integer
         limit:
           type: integer
         total:
           type: integer
     MoneyAmount:
-      type: number
-      minimum: 0.01
-      example: 100.50
+      description: Positive amount with up to two decimal places, subject to the configured transaction limit.
+      oneOf:
+        - type: string
+          pattern: '^(?!0(?:\.0{1,2})?$)(?:0|[1-9][0-9]{0,12})(?:\.[0-9]{1,2})?$'
+        - type: number
+          minimum: 0.01
+          multipleOf: 0.01
+      example: '100.50'
     Currency:
       type: string
       enum: [USD, BDT]
@@ -238,7 +246,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/Limit'
       responses:
         '200': { description: Paginated users list }
@@ -247,16 +255,15 @@ paths:
   /wallets:
     post:
       tags: [Wallets]
-      summary: Create a wallet in USD or BDT
+      summary: Create a wallet in USD (default) or BDT
       security:
         - bearerAuth: []
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               type: object
-              required: [currency]
               properties:
                 currency: { $ref: '#/components/schemas/Currency' }
       responses:
@@ -301,7 +308,7 @@ paths:
         - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/UuidId'
-        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/Limit'
         - name: type
           in: query
@@ -312,7 +319,7 @@ paths:
   /wallets/{id}/top-up:
     post:
       tags: [Wallets]
-      summary: Top up a wallet from an external provider
+      summary: Top up a wallet using a simulated provider
       security:
         - bearerAuth: []
       parameters:
@@ -324,19 +331,19 @@ paths:
           application/json:
             schema:
               type: object
-              required: [amount, provider]
+              required: [amount]
               properties:
                 amount: { $ref: '#/components/schemas/MoneyAmount' }
-                provider: { type: string }
+                provider: { type: string, enum: [mock, bank_transfer, card], default: mock }
                 description: { type: string }
       responses:
-        '200': { description: Top-up completed }
+        '201': { description: Top-up completed }
         '400': { $ref: '#/components/responses/ValidationError' }
 
   /wallets/{id}/withdraw:
     post:
       tags: [Wallets]
-      summary: Withdraw funds to an external provider
+      summary: Withdraw funds using a simulated provider
       security:
         - bearerAuth: []
       parameters:
@@ -348,13 +355,13 @@ paths:
           application/json:
             schema:
               type: object
-              required: [amount, provider]
+              required: [amount]
               properties:
                 amount: { $ref: '#/components/schemas/MoneyAmount' }
-                provider: { type: string }
+                provider: { type: string, enum: [mock, bank_transfer, card], default: mock }
                 description: { type: string }
       responses:
-        '200': { description: Withdrawal completed }
+        '201': { description: Withdrawal completed }
         '400': { $ref: '#/components/responses/ValidationError' }
 
   /transfers:
@@ -378,17 +385,18 @@ paths:
                 amount: { $ref: '#/components/schemas/MoneyAmount' }
                 note: { type: string }
       responses:
-        '200': { description: Transfer completed }
+        '201': { description: Transfer completed }
         '400': { $ref: '#/components/responses/ValidationError' }
 
   /history:
     get:
       tags: [History]
-      summary: Get paginated transaction history across user wallets
+      summary: Get history for one wallet
+      description: Supply walletId or walletNumber. walletId takes precedence when both are supplied.
       security:
         - bearerAuth: []
       parameters:
-        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/Limit'
         - name: type
           in: query
@@ -545,6 +553,9 @@ paths:
             schema:
               type: object
               required: [merchantId, amount]
+              anyOf:
+                - required: [fromWalletId]
+                - required: [walletNumber]
               properties:
                 merchantId: { type: string, format: uuid }
                 fromWalletId: { type: string, format: uuid }
@@ -599,7 +610,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/Limit'
       responses:
         '200': { description: Users list }
@@ -670,7 +681,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [payoutMethod, payoutDetails, currency]
+              required: [payoutMethod, payoutDetails]
               properties:
                 payoutMethod: { type: string }
                 payoutDetails: { type: object }
@@ -739,7 +750,7 @@ paths:
                 amount: { $ref: '#/components/schemas/MoneyAmount' }
                 reason: { type: string }
       responses:
-        '200': { description: Adjustment applied }
+        '201': { description: Adjustment applied }
 
   /admin/audit-log:
     get:
@@ -748,7 +759,7 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/Limit'
         - name: action
           in: query

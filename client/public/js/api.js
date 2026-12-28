@@ -94,18 +94,23 @@ async function apiRequest(endpoint, options = {}) {
     throw error;
   }
 
-  // The server has decided this request; a new attempt should get a new key.
-  // A 409 "still processing" keeps the key so the retry is matched to it.
-  if (idemStorageKey && response.status !== 409) {
-    try {
-      sessionStorage.removeItem(idemStorageKey);
-    } catch {
-      /* ignore */
-    }
-  }
-
   const contentType = response.headers.get("content-type") || "";
   const payload = contentType.includes("application/json") ? await response.json().catch(() => null) : null;
+
+  // A proxy failure or interrupted response can hide an already committed payment.
+  // Keep its key through uncertain outcomes, token refresh and in-flight conflicts.
+  if (idemStorageKey && response.ok && payload?.success !== true) {
+    throw new Error("Payment status unknown. Refresh your wallet before retrying.");
+  }
+  if (idemStorageKey && (response.ok || (response.status < 500 && ![401, 408, 409, 429].includes(response.status)))) {
+    try {
+      if (sessionStorage.getItem(idemStorageKey) === headers["Idempotency-Key"]) {
+        sessionStorage.removeItem(idemStorageKey);
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }
 
   if (response.status === 401 && !skipAuthRefresh && !_retried && typeof Auth !== "undefined") {
     const refreshed = await Auth.refresh();

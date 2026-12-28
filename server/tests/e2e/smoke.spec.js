@@ -68,8 +68,11 @@ test('register, log in, top up, transfer, view history and log out', async ({ pa
   await expect(page.locator('#transactions-container')).toContainText('TRANSFER OUT');
   await expect(page.locator('#transactions-container')).toContainText('TOP UP');
 
-  // A reload restores the session via the refresh cookie.
+  // Force the refresh-cookie path rather than reusing sessionStorage.
+  await page.evaluate(() => sessionStorage.removeItem('paynext_token'));
+  const refreshed = page.waitForResponse(r => r.url().endsWith('/auth/refresh') && r.status() === 200);
   await page.reload();
+  await refreshed;
   await expect(page).toHaveURL(/#\/dashboard$/);
   await expect(page.locator('#dash-wallet-balance')).toContainText('20.00');
 
@@ -87,4 +90,47 @@ test('register, log in, top up, transfer, view history and log out', async ({ pa
 test('staging Swagger UI renders the transfer endpoint', async ({ page }) => {
   await page.goto(API + '/docs');
   await expect(page.locator('#swagger-ui .opblock-post').filter({ hasText: '/transfers' })).toBeVisible();
+});
+
+test('a retry after a lost top-up response credits the wallet only once', async ({ page }) => {
+  await page.goto('/#/register');
+  await page.fill('#register-name', 'Retry Test');
+  await page.fill('#register-email', 'retry-' + Date.now() + '@example.com');
+  await page.fill('#register-password', 'Password123');
+  await page.click('#register-submit-btn');
+  await expect(page.locator('#dash-wallet-number')).toContainText('PAYNX-');
+  const keys = [];
+  await page.route('**/wallets/*/top-up', async route => {
+    keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length === 1) {
+      const response = await route.fetch();
+      expect(response.status()).toBe(201);
+      await route.fulfill({ status: 502, body: 'Gateway error' });
+    } else {
+      await route.continue();
+    }
+  });
+  await page.fill('#topup-amount', '7.00');
+  await page.click('#topup-submit-btn');
+  await expect(page.locator('#topup-error')).toBeVisible();
+  await page.click('#topup-submit-btn');
+  await expect(page.locator('#dash-wallet-balance')).toContainText('7.00');
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test('a wallet refresh with no active wallet clears stale balances and history', async ({ page }) => {
+  await page.goto('/#/register');
+  await page.fill('#register-name', 'Wallet Test');
+  await page.fill('#register-email', 'inactive-' + Date.now() + '@example.com');
+  await page.fill('#register-password', 'Password123');
+  await page.click('#register-submit-btn');
+  await expect(page.locator('#dash-wallet-number')).toContainText('PAYNX-');
+  await page.route('**/api/v1/wallets', route => route.fulfill({
+    json: { success: true, data: [{ status: 'frozen' }] },
+  }));
+  await page.click('#btn-refresh-wallet');
+  await expect(page.locator('#dash-wallet-number')).not.toContainText('PAYNX-');
+  await expect(page.locator('#dash-wallet-balance')).toHaveText('Unavailable');
+  await expect(page.locator('#transactions-container')).toContainText('No active wallet');
 });

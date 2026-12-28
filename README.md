@@ -66,10 +66,12 @@ Browser ──HTTPS──► Caddy ──┬── /api/* ──► api (Node/Ex
 
 ```bash
 cp .env.example .env            # DOMAIN=localhost, IMAGE_TAG=local
-# set DB_PASSWORD and JWT_SECRET (openssl rand -base64 48) in .env
+# set DB_PASSWORD and JWT_SECRET separately (openssl rand -hex 48) in .env
 # generate PAYER_EMAIL_KEY once with openssl rand -hex 32 and keep it with this database
 docker compose up -d --build
 ```
+
+Keep `ALLOWED_ORIGINS=https://localhost` for the default local setup. If you change the address, use the exact browser origin including the scheme and any nonstandard port.
 
 Open <https://localhost> (Caddy uses its internal CA for `localhost`, so accept the certificate warning). To make yourself an admin after registering:
 
@@ -102,13 +104,13 @@ All endpoints are under `/api/v1`. Responses are `{ "success": true, "data": ...
 
 | Area | Endpoints |
 | --- | --- |
-| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me` |
+| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, admin-only `GET /auth/users` |
 | Wallets | `GET/POST /wallets`, `GET /wallets/:id`, `GET /wallets/:id/balance`, `GET /wallets/:id/transactions`, `POST /wallets/:id/top-up`, `POST /wallets/:id/withdraw` |
 | Transfers | `POST /transfers` |
 | History | `GET /history?walletId=&type=&limit=&offset=` |
 | Payment requests | `GET/POST /payment-requests`, `GET/PUT/DELETE /payment-requests/:id`, `POST /payment-requests/:id/approve`, `POST /payment-requests/:id/decline` |
 | Merchants | `GET /merchants`, `GET /merchants/:id`, `POST /merchants/pay`; admin: `POST /merchants`, `PUT/DELETE /merchants/:id` |
-| Admin | `GET /admin/users`, `PATCH /admin/users/:id/role`, `POST /admin/wallets/:id/freeze`, `POST /admin/wallets/:id/unfreeze`, `POST /admin/wallets/:id/adjustments`, `GET /admin/audit-log` |
+| Admin | `GET /admin/users`, `PATCH /admin/users/:id/role`, `POST /admin/wallets/:id/freeze`, `POST /admin/wallets/:id/unfreeze`, `POST /admin/wallets/:id/adjustments`, `GET /admin/audit-log`, `POST /admin/users/:id/suspend`, `PUT /admin/merchants/:id/account`, `POST /admin/merchants/:id/settlements` |
 
 Login and register return `{ user, token, tokenType, expiresIn }` and set the refresh cookie. Send the token as `Authorization: Bearer <token>`. Amounts are decimal strings with at most two decimals, for example `"25.50"`.
 
