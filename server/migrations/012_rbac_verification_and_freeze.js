@@ -14,6 +14,7 @@ exports.up = (pgm) => {
       ADD COLUMN IF NOT EXISTS is_frozen BOOLEAN NOT NULL DEFAULT FALSE;
 
     ALTER TABLE wallets
+      ADD COLUMN IF NOT EXISTS frozen_by_user BOOLEAN NOT NULL DEFAULT FALSE,
       ADD COLUMN IF NOT EXISTS is_frozen BOOLEAN NOT NULL DEFAULT FALSE;
 
     UPDATE users SET is_frozen = TRUE WHERE status = 'suspended' AND is_frozen = FALSE;
@@ -27,7 +28,7 @@ exports.up = (pgm) => {
 exports.down = (pgm) => {
   pgm.sql(`
     DROP INDEX IF EXISTS idx_audit_log_actor_created_at;
-    ALTER TABLE wallets DROP COLUMN IF EXISTS is_frozen;
+    ALTER TABLE wallets DROP COLUMN IF EXISTS frozen_by_user, DROP COLUMN IF EXISTS is_frozen;
     ALTER TABLE users
       DROP COLUMN IF EXISTS is_frozen,
       DROP COLUMN IF EXISTS is_verified;

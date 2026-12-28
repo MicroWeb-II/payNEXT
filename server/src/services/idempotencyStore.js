@@ -7,6 +7,7 @@
  * different payload is rejected as a conflict.
  */
 const crypto = require('crypto');
+const email = require('../lib/payerEmail');
 const pool = require('../config/db');
 const config = require('../config/env');
 
@@ -88,10 +89,10 @@ async function begin(userId, key, endpoint, requestHash) {
 
   if (String(record.request_hash).trim() !== requestHash) return { state: 'conflict' };
   if (record.response_status !== null && record.response_status !== undefined) {
-    return { state: 'replay', status: record.response_status, body: record.response_body };
+    return { state: 'replay', status: record.response_status, body: email.mapReplay(record.response_body, email.open) };
   }
 
-  if (endpoint === TRANSFER_ENDPOINT) {
+  if (endpoint === TRANSFER_ENDPOINT || endpoint === '/api/wallet/transfer') {
     const reclaimed = await pool.query(
       `UPDATE idempotency_keys
           SET processing_token = gen_random_uuid()
@@ -121,7 +122,7 @@ async function complete(userId, key, endpoint, status, body, claim) {
   await pool.query(
     `UPDATE idempotency_keys SET response_status = $3, response_body = $4
      WHERE id = $1 AND processing_token = $2 AND response_status IS NULL`,
-    [claim.id, claim.processingToken, status, JSON.stringify(body)],
+    [claim.id, claim.processingToken, status, JSON.stringify(email.mapReplay(body, email.seal))],
   );
 }
 
@@ -130,7 +131,7 @@ async function completeInTransaction(client, claim, status, body) {
     `UPDATE idempotency_keys SET response_status = $3, response_body = $4
      WHERE id = $1 AND processing_token = $2 AND response_status IS NULL
      RETURNING id`,
-    [claim.id, claim.processingToken, status, JSON.stringify(body)],
+    [claim.id, claim.processingToken, status, JSON.stringify(email.mapReplay(body, email.seal))],
   );
   return result.rowCount === 1;
 }

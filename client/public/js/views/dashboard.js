@@ -5,6 +5,25 @@
  * on screen is always the server's balance.
  */
 let activeWallet = null;
+let walletRevision = 0;
+
+function clearWallet(message) {
+  activeWallet = null;
+  setText("dash-wallet-number", "Unavailable");
+  setText("dash-wallet-balance", "Unavailable");
+  setText("dash-wallet-status", "Unavailable");
+  const history = document.getElementById("transactions-container");
+  if (history) renderEmptyHistory(history, message);
+}
+
+window.addEventListener("auth:change", () => {
+  if (!Auth.isAuthenticated()) {
+    walletRevision++;
+    clearWallet("Sign in to view transactions.");
+    for (const id of ["topup-form", "transfer-form"]) document.getElementById(id)?.reset();
+    for (const id of ["topup-error", "transfer-error"]) setFormError(document.getElementById(id), "");
+  }
+});
 
 const CREDIT_TYPES = new Set(["top_up", "transfer_in", "request_in", "adjustment_credit"]);
 const TYPE_LABELS = {
@@ -71,10 +90,14 @@ function renderWallet(wallet) {
 }
 
 async function loadWallets() {
+  const revision = ++walletRevision;
   try {
     let wallets = await apiRequest("/wallets");
-    if (!Array.isArray(wallets) || wallets.length === 0) {
+    if (revision !== walletRevision) return null;
+    if (!Array.isArray(wallets)) throw new Error("Invalid wallet response.");
+    if (wallets.length === 0) {
       const created = await apiRequest("/wallets", { method: "POST", body: JSON.stringify({ currency: "USD" }) });
+      if (revision !== walletRevision) return null;
       wallets = created ? [created] : [];
     }
     // Keep the dashboard's default stable across API/database ordering. Users
@@ -82,10 +105,12 @@ async function loadWallets() {
     activeWallet = wallets
       .filter((w) => w.status === "active")
       .sort((a, b) => String(a.wallet_number).localeCompare(String(b.wallet_number)))[0] || null;
-    renderWallet(activeWallet);
+    if (activeWallet) renderWallet(activeWallet);
+    else clearWallet("No active wallet available.");
     return activeWallet;
   } catch (error) {
-    setText("dash-wallet-balance", "Unavailable");
+    if (revision !== walletRevision) return null;
+    clearWallet("Wallet unavailable. Please refresh.");
     showToast(`Could not load your wallet: ${error.message}`, "error");
     return null;
   }
@@ -145,9 +170,11 @@ function renderEmptyHistory(container, message, isError = false) {
 async function loadTransactions() {
   const container = document.getElementById("transactions-container");
   if (!container || !activeWallet) return;
+  const revision = walletRevision;
   renderEmptyHistory(container, "Loading transaction history...");
   try {
     const transactions = await apiRequest(`/history?limit=20&offset=0&walletId=${encodeURIComponent(activeWallet.id)}`);
+    if (revision !== walletRevision) return;
     if (!Array.isArray(transactions) || transactions.length === 0) {
       renderEmptyHistory(container, "No transactions yet. Top up your wallet or send money to see activity here.");
       return;
@@ -157,6 +184,7 @@ async function loadTransactions() {
     transactions.forEach((tx) => list.appendChild(transactionRow(tx)));
     container.replaceChildren(list);
   } catch (error) {
+    if (revision !== walletRevision) return;
     renderEmptyHistory(container, `Unable to load transactions: ${error.message}`, true);
   }
 }

@@ -1,7 +1,6 @@
 const bcrypt = require('bcryptjs');
 const audit = require('../models/auditModel');
 const config = require('../config/env');
-const pool = require('../config/db');
 const userModel = require('../models/userModel');
 const walletModel = require('../models/walletModel');
 const refreshTokens = require('../services/refreshTokenService');
@@ -286,37 +285,39 @@ const auditLog = async (req, res, next) => {
 };
 
 const settleMerchant = async (req, res, next) => {
-  const client = await pool.connect();
   try {
-    await client.query('BEGIN');
-    const accountResult = await client.query(
-      'SELECT * FROM merchant_accounts WHERE merchant_id = $1 FOR UPDATE',
-      [req.params.id],
-    );
-    const account = accountResult.rows[0];
-    if (!account || !account.enabled) throw new ApiError('Enabled merchant payout account not found', 404);
-    const settlement = await client.query(
-      `WITH due AS (
-         SELECT id, amount FROM merchant_payments
-         WHERE merchant_id = $1 AND currency = $2 AND settled_at IS NULL AND status = 'completed'
-         FOR UPDATE
-       ), marked AS (
-         UPDATE merchant_payments SET settled_at = CURRENT_TIMESTAMP
-         WHERE id IN (SELECT id FROM due) RETURNING amount
-       ) SELECT COALESCE(SUM(amount), 0)::numeric(15,2) AS amount, COUNT(*)::int AS payment_count FROM marked`,
-      [req.params.id, account.currency],
-    );
-    const result = settlement.rows[0];
-    await audit.log({
-      ...audit.contextFrom(req), action: 'merchant_settlement', entityType: 'merchant', entityId: req.params.id,
-      metadata: { amount: result.amount, currency: account.currency, paymentCount: result.payment_count, payoutMethod: account.payout_method },
-    }, client);
-    await client.query('COMMIT');
-    return res.json({ success: true, message: 'Settlement triggered', data: { merchantId: req.params.id, amount: result.amount, currency: account.currency, paymentCount: result.payment_count, payoutMethod: account.payout_method } });
+    const data = await withTransaction(async (client) => {
+      const accountResult = await client.query(
+        'SELECT * FROM merchant_accounts WHERE merchant_id = $1 FOR UPDATE',
+        [req.params.id],
+      );
+      const account = accountResult.rows[0];
+      if (!account || !account.enabled) throw new ApiError('Enabled merchant payout account not found', 404);
+      const settlement = await client.query(
+        `WITH due AS (
+           SELECT id, amount FROM merchant_payments
+           WHERE merchant_id = $1 AND currency = $2 AND settled_at IS NULL AND status = 'completed'
+           FOR UPDATE
+         ), marked AS (
+           UPDATE merchant_payments SET settled_at = CURRENT_TIMESTAMP
+           WHERE id IN (SELECT id FROM due) RETURNING amount
+         ) SELECT COALESCE(SUM(amount), 0)::numeric(15,2) AS amount, COUNT(*)::int AS payment_count FROM marked`,
+        [req.params.id, account.currency],
+      );
+      const result = settlement.rows[0];
+      await audit.log({
+        ...audit.contextFrom(req), action: 'merchant_settlement', entityType: 'merchant', entityId: req.params.id,
+        metadata: { amount: result.amount, currency: account.currency, paymentCount: result.payment_count, payoutMethod: account.payout_method },
+      }, client);
+      return {
+        merchantId: req.params.id, amount: result.amount, currency: account.currency,
+        paymentCount: result.payment_count, payoutMethod: account.payout_method,
+      };
+    }, { maxRetries: 0 });
+    return res.json({ success: true, message: 'Settlement triggered', data });
   } catch (error) {
-    await client.query('ROLLBACK');
     return next(error);
-  } finally { client.release(); }
+  }
 };
 
 const configureMerchantAccount = async (req, res, next) => {

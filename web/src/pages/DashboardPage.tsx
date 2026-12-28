@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
 import { Button, ButtonLink } from '../components/Button';
@@ -87,9 +87,13 @@ export function DashboardPage() {
     [wallets, activeWalletId],
   );
 
+  // A slower response for the previous currency must not replace the active history.
+  const historyVersion = useRef(0);
   const loadHistory = useCallback(async (walletId: string) => {
+    const version = ++historyVersion.current;
+    setTransactions([]);
     const res = await api.history.list({ walletId, limit: 30 });
-    setTransactions(res.data || []);
+    if (historyVersion.current === version) setTransactions(res.data || []);
   }, []);
 
   const loadDashboard = useCallback(
@@ -117,6 +121,8 @@ export function DashboardPage() {
         setActiveWalletId(targetWallet.id);
         await loadHistory(targetWallet.id);
       } else {
+        historyVersion.current++;
+        setActiveWalletId('');
         setTransactions([]);
       }
     },
@@ -157,7 +163,7 @@ export function DashboardPage() {
     const existing = wallets.find((w) => w.currency === currency && w.status !== 'closed');
     if (existing) {
       setActiveWalletId(existing.id);
-      await loadHistory(existing.id).catch(() => {});
+      await loadHistory(existing.id).catch(() => setErrorMsg('Unable to load wallet history.'));
       return;
     }
     try {
@@ -330,18 +336,18 @@ export function DashboardPage() {
   return (
     <div className="flex min-h-screen flex-col bg-surface text-ink">
       <header className="sticky top-0 z-30 border-b border-hairline bg-canvas/95 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-space-4 px-space-4 sm:px-space-6 lg:px-space-8">
+        <div className="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center justify-between gap-space-2 px-space-4 py-space-2 sm:px-space-6 lg:px-space-8">
           <div className="flex items-center gap-space-4">
             <Link to="/" aria-label="payNEXT home" className="rounded-button">
               <BrandLogo size="sm" />
             </Link>
             <div className="hidden h-5 w-px bg-hairline sm:block" aria-hidden="true" />
-            <p className="hidden text-body-sm font-medium text-ink-secondary sm:block">
+            <p className="hidden break-all text-body-sm font-medium text-ink-secondary sm:block">
               Signed in as <span className="text-ink">{user?.full_name || user?.email}</span>
             </p>
           </div>
 
-          <div className="flex items-center gap-space-2 sm:gap-space-3">
+          <div className="flex flex-wrap items-center gap-space-2 sm:gap-space-3">
             <Pill variant={user?.is_verified ? 'success' : 'neutral'}>
               {user?.is_verified ? 'Verified' : 'Unverified'}
             </Pill>

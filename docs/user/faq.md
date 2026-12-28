@@ -11,4 +11,4 @@
 
 ## Account safety
 - **Never share your password or verification codes.** payNEXT support will never ask for your password, refresh cookie, or one-time code.
-- **What if I notice an unfamiliar transaction?** Contact [support](support.md) immediately with the transaction reference and time.
+- **What if I notice an unfamiliar transaction?** Contact [support](support.md) privately. Keep the transaction reference and time out of public reports.

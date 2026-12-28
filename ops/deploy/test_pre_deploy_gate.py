@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import contextlib
+import io
 import importlib.util
 import json
 import os
@@ -15,6 +17,8 @@ _SPEC.loader.exec_module(gate)
 
 def base_runs(semgrep=None):
     runs = [
+        {"id": 8, "name": "Validate configuration", "status": "completed", "conclusion": "success"},
+        {"id": 9, "name": "ZAP baseline / zap", "status": "completed", "conclusion": "success"},
         {"id": 1, "name": "Unit and integration tests", "status": "completed", "conclusion": "success"},
         {"id": 2, "name": "Browser smoke test", "status": "completed", "conclusion": "success"},
         {"id": 3, "name": "Dependency audit", "status": "completed", "conclusion": "success"},
@@ -34,7 +38,8 @@ class PreDeployGateTest(unittest.TestCase):
             summary = os.path.join(tmp, "summary.md")
             with open(checks, "w", encoding="utf-8") as fh:
                 fh.write(content)
-            code = gate.main([checks, dep_state, summary])
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = gate.main([checks, dep_state, summary])
             with open(summary, "r", encoding="utf-8") as fh:
                 summary_text = fh.read()
             return code, summary_text
@@ -44,6 +49,14 @@ class PreDeployGateTest(unittest.TestCase):
         passed, blockers, _ = gate.evaluate_gate(runs, "success")
         self.assertTrue(passed)
         self.assertEqual(blockers, [])
+
+    def test_newer_failed_check_blocks_promotion(self):
+        for name in ("Validate configuration", "ZAP baseline / zap"):
+            runs = base_runs({"id": 7, "name": "Semgrep security analysis", "status": "completed", "conclusion": "success"})
+            runs.insert(0, {"id": 10, "name": name, "status": "completed", "conclusion": "failure"})
+            passed, blockers, _ = gate.evaluate_gate(runs, "success")
+            self.assertFalse(passed)
+            self.assertIn(f"{name} (completed/failure)", blockers)
 
     def test_blocks_when_semgrep_missing(self):
         runs = base_runs(semgrep=None)

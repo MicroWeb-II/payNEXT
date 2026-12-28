@@ -14,13 +14,16 @@ x-logging: &logging
 services:
   api:
     image: ${IMAGE_REGISTRY:-paynext}/paynext-api:${IMAGE_TAG:?IMAGE_TAG must be set (Git SHA or "local")}
-    build: ./server
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     restart: unless-stopped
     init: true
     env_file:
       - .env
     environment:
       NODE_ENV: ${NODE_ENV:-production}
+      RECONCILIATION_ENABLED: "true"
       DB_HOST: ${DB_HOST:-db}
       DB_SSL: ${DB_SSL:-false}
     stop_grace_period: 20s
@@ -113,6 +116,8 @@ services:
     image: caddy:2.11-alpine
     restart: unless-stopped
     environment:
+      NO_PROXY: "api,web,localhost,127.0.0.1"
+      no_proxy: "api,web,localhost,127.0.0.1"
       DOMAIN: ${DOMAIN:?DOMAIN must be set}
       WWW_DOMAIN: ${WWW_DOMAIN:-}
     ports:

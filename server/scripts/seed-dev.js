@@ -4,7 +4,7 @@
  * without ever hardcoding passwords in source control.
  *
  * Usage (inside api container or with DB_* env vars):
- *   SEED_PASSWORD='YourDevPassword123' node scripts/seed-dev.js
+ *   Set NODE_ENV to development and supply SEED_PASSWORD before running node scripts/seed-dev.js.
  */
 const bcrypt = require('bcryptjs');
 const pool = require('../src/config/db');
@@ -22,8 +22,9 @@ const SEED_USERS = [
 const SEED_MERCHANTS = ['Roast & Co.', 'GreenMart', 'MetroBooks'];
 
 async function main() {
+  if (process.env.NODE_ENV !== 'development') throw new Error('Seeding requires NODE_ENV=development');
   const password = process.env.SEED_PASSWORD;
-  if (!password || password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+  if (!password || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
     console.error('Set SEED_PASSWORD (at least 8 chars, letter + number) before running seed-dev.js');
     process.exit(1);
   }
@@ -38,16 +39,11 @@ async function main() {
         passwordHash: hash,
         fullName: spec.fullName,
         phone: spec.phone,
+        role: spec.role,
+        isVerified: true,
       });
-      await pool.query('UPDATE users SET role = $1 WHERE id = $2', [spec.role, user.id]);
-      user.role = spec.role;
-      console.log(`created ${spec.role}: ${spec.email}`);
-    } else if (user.role !== spec.role) {
-      await pool.query('UPDATE users SET role = $1 WHERE id = $2', [spec.role, user.id]);
-      user.role = spec.role;
-      console.log(`updated role -> ${spec.role}: ${spec.email}`);
-    } else {
-      console.log(`exists ${spec.role}: ${spec.email}`);
+    } else if (user.role !== spec.role || !(await bcrypt.compare(password, user.password_hash))) {
+      throw new Error('Seed account conflicts with an existing user');
     }
 
     const wallets = await walletModel.listByUser(user.id);

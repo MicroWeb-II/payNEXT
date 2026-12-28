@@ -1,0 +1,14 @@
+# Optional notification destinations for the monitoring stack.
+services:
+  alertmanager:
+    volumes:
+      - ./ops/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    secrets:
+      - slack_alerts_webhook_url
+      - pagerduty_routing_key
+
+secrets:
+  slack_alerts_webhook_url:
+    environment: SLACK_ALERTS_WEBHOOK_URL
+  pagerduty_routing_key:
+    environment: PAGERDUTY_ROUTING_KEY

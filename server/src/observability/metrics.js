@@ -59,6 +59,12 @@ const mismatches = new client.Gauge({
 });
 mismatches.set(NaN);
 
+const reconciliationLastSuccess = new client.Gauge({
+  name: 'paynext_reconciliation_last_success_timestamp_seconds',
+  help: 'Unix time of the last completed reconciliation with no mismatches',
+  registers: [register],
+});
+
 function monitorPool(pool) {
   new client.Gauge({
     name: 'paynext_db_pool',
@@ -105,5 +111,6 @@ module.exports = {
   idempotencyLookups,
   discrepancies,
   mismatches,
+  reconciliationLastSuccess,
   monitorPool,
 };

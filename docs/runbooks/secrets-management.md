@@ -1,7 +1,7 @@
 # Production Secrets Management
 
 Production never stores a `.env` file on disk. Instead, sensitive runtime
-secrets (`DB_PASSWORD`, `JWT_SECRET`, `METRICS_TOKEN`, and any third-party
+secrets (`DB_PASSWORD`, `JWT_SECRET`, `PAYER_EMAIL_KEY`, `METRICS_TOKEN`, and any third-party
 provider keys) live in a cloud secret manager and are injected in memory into
 container environments at startup by [`ops/deploy/fetch-secrets.sh`](../../ops/deploy/fetch-secrets.sh).
 
@@ -13,10 +13,22 @@ Create a JSON secret (default ID: `paynext/production/app`, configurable via the
 ```json
 {
   "DB_PASSWORD": "<32+ byte random password>",
+  "PAYER_EMAIL_KEY": "<64 random hexadecimal characters>",
   "JWT_SECRET": "<48+ byte random secret>",
   "METRICS_TOKEN": "<optional bearer token for /metrics>"
 }
 ```
+
+Generate `PAYER_EMAIL_KEY` once per environment with `openssl rand -hex 32`.
+Use a separate value from the JWT secret. Retain the key for all database
+restores, in the secret manager with restricted recovery access. Replacing
+the key alone makes stored requests unreadable. Any rotation needs a tested
+re-encryption and lookup-token migration.
+
+For production log and trace delivery, include `LOKI_URL`,
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (API HTTP endpoint ending in
+`/v1/traces`) and `OTEL_EXPORTER_OTLP_ENDPOINT` (Caddy OTLP collector)
+in the payload. Verify both slots can reach the collectors.
 
 ## Supported Secret Managers
 

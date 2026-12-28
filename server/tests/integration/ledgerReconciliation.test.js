@@ -147,3 +147,19 @@ test('reports a non-zero discrepancy with account details', async () => {
     }],
   });
 });
+
+test('only a clean reconciliation advances the last success time', async () => {
+  const { checkLedger } = require('../../src/services/ledgerReconciliation');
+  const { reconciliationLastSuccess, mismatches } = require('../../src/observability/metrics');
+  const user = await register();
+  await topUp(user, '4.00');
+  expect(await checkLedger()).toBe(true);
+  expect((await reconciliationLastSuccess.get()).values[0].value).toBeGreaterThan(0);
+
+  reconciliationLastSuccess.set(123);
+  await pool.query('UPDATE wallets SET balance = balance + 1 WHERE id = $1', [user.wallet.id]);
+  expect(await checkLedger()).toBe(false);
+  expect((await mismatches.get()).values[0].value).toBe(1);
+  expect(await checkLedger({ query: async () => { throw new Error('offline'); } })).toBe(false);
+  expect((await reconciliationLastSuccess.get()).values[0].value).toBe(123);
+});

@@ -3,7 +3,7 @@ process.env.RATE_LIMIT_AUTH_MAX = '3';
 process.env.RATE_LIMIT_MONEY_MAX = '2';
 process.env.RATE_LIMIT_READ_MAX = '3';
 
-const { api, register } = require('../helpers/api');
+const { api, registerVerified, register } = require('../helpers/api');
 const { pool, resetDatabase } = require('../helpers/db');
 const { resetAll } = require('../../src/middleware/rateLimiter');
 
@@ -26,7 +26,7 @@ test('login returns 429 after the threshold for one IP + email', async () => {
 });
 
 test('money movement is limited per user even across IPs', async () => {
-  const user = await register();
+  const user = await registerVerified();
   const topUp = () => api('post', `/api/v1/wallets/${user.wallet.id}/top-up`).set(user.auth).send({ amount: '1.00' });
   expect((await topUp()).status).toBe(201);
   expect((await topUp()).status).toBe(201);
@@ -35,8 +35,8 @@ test('money movement is limited per user even across IPs', async () => {
 
 test('money movement is limited per IP even across users', async () => {
   const ip = '198.51.100.99';
-  const a = await register();
-  const b = await register();
+  const a = await registerVerified();
+  const b = await registerVerified();
   const topUp = (u) => api('post', `/api/v1/wallets/${u.wallet.id}/top-up`, ip).set(u.auth).send({ amount: '1.00' });
   expect((await topUp(a)).status).toBe(201);
   expect((await topUp(b)).status).toBe(201);

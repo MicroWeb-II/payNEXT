@@ -65,8 +65,9 @@ async function setFrozenForUser(client, userId, frozen) {
   const nextStatus = frozen ? 'frozen' : 'active';
   const r = await client.query(
     `UPDATE wallets
-     SET status = $2::wallet_status, is_frozen = $3
-     WHERE user_id = $1 AND status <> 'closed'
+     SET status = $2::wallet_status, is_frozen = $3, frozen_by_user = $3
+     WHERE user_id = $1
+       AND (($3 AND status = 'active') OR (NOT $3 AND status = 'frozen' AND frozen_by_user))
      RETURNING *`,
     [userId, nextStatus, Boolean(frozen)],
   );

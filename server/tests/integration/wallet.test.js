@@ -1,4 +1,4 @@
-const { api, register, topUp, balance } = require('../helpers/api');
+const { api, registerVerified, register, topUp, balance } = require('../helpers/api');
 const { pool, resetDatabase } = require('../helpers/db');
 const { resetAll } = require('../../src/middleware/rateLimiter');
 
@@ -26,7 +26,7 @@ describe('top-up and withdraw', () => {
   });
 
   test('rejects invalid amounts', async () => {
-    const user = await register();
+    const user = await registerVerified();
     for (const amount of ['0', '-5', '1.001', '1e3', 'abc', '1000000.01', null, true]) {
       const res = await api('post', `/api/v1/wallets/${user.wallet.id}/top-up`).set(user.auth).send({ amount });
       expect(res.status).toBe(400);
@@ -46,7 +46,7 @@ describe('top-up and withdraw', () => {
 
   test("hides other users' wallets", async () => {
     const owner = await register();
-    const other = await register();
+    const other = await registerVerified();
     expect((await api('get', `/api/v1/wallets/${owner.wallet.id}`).set(other.auth)).status).toBe(404);
     const res = await api('post', `/api/v1/wallets/${owner.wallet.id}/top-up`).set(other.auth).send({ amount: '1.00' });
     expect(res.status).toBe(403);

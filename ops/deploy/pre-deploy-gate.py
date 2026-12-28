@@ -9,6 +9,8 @@ import json
 import sys
 
 REQUIRED_CHECKS = [
+    "Validate configuration",
+    "ZAP baseline / zap",
     "Unit and integration tests",
     "Browser smoke test",
     "Dependency audit",
@@ -28,7 +30,7 @@ def load_check_runs(path):
             if not line:
                 continue
             item = json.loads(line)
-            if not isinstance(item, dict) or "name" not in item:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), int) or "name" not in item:
                 raise ValueError(f"Malformed check-run entry on line {lineno}")
             runs.append(item)
     return runs
@@ -41,8 +43,8 @@ def evaluate_gate(runs, staging_deployment_state):
         name = run["name"]
         if name == "Deploy to staging / deploy staging":
             name = "Deploy to staging"
-        run_id = run.get("id", 0)
-        if name not in by_name or run_id > by_name[name].get("id", 0):
+        run_id = run["id"]
+        if name not in by_name or run_id > by_name[name]["id"]:
             by_name[name] = run
 
     lines = [

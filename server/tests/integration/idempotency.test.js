@@ -1,4 +1,4 @@
-const { api, register, topUp, balance } = require('../helpers/api');
+const { api, registerVerified, register, topUp, balance } = require('../helpers/api');
 const { pool, resetDatabase } = require('../helpers/db');
 const { resetAll } = require('../../src/middleware/rateLimiter');
 const idempotencyStore = require('../../src/services/idempotencyStore');
@@ -32,7 +32,7 @@ test('same key and payload returns the stored response without moving money twic
 });
 
 test('concurrent requests with one key move money once', async () => {
-  const user = await register();
+  const user = await registerVerified();
   const results = await Promise.all(
     Array.from({ length: 5 }, () =>
       api('post', `/api/v1/wallets/${user.wallet.id}/top-up`)
@@ -78,8 +78,8 @@ test('a stale uncommitted transfer claim can be retried and replayed once', asyn
 });
 
 test('keys are scoped per user and per endpoint', async () => {
-  const a = await register();
-  const b = await register();
+  const a = await registerVerified();
+  const b = await registerVerified();
   const key = 'shared-key-value-01';
   const r1 = await api('post', `/api/v1/wallets/${a.wallet.id}/top-up`).set(a.auth).set('Idempotency-Key', key).send({ amount: '1.00' });
   const r2 = await api('post', `/api/v1/wallets/${b.wallet.id}/top-up`).set(b.auth).set('Idempotency-Key', key).send({ amount: '1.00' });
@@ -116,7 +116,7 @@ test('the database enforces scoped key uniqueness and immutable payload hashes',
 });
 
 test('client errors are stored and replayed; malformed keys are rejected', async () => {
-  const user = await register();
+  const user = await registerVerified();
   const withdraw = () => api('post', `/api/v1/wallets/${user.wallet.id}/withdraw`)
     .set(user.auth).set('Idempotency-Key', 'withdraw-key-0001').send({ amount: '5.00' });
   expect((await withdraw()).status).toBe(400);
@@ -129,7 +129,7 @@ test('client errors are stored and replayed; malformed keys are rejected', async
 });
 
 test('expired keys can be reused', async () => {
-  const user = await register();
+  const user = await registerVerified();
   const send = () => api('post', `/api/v1/wallets/${user.wallet.id}/top-up`).set(user.auth).set('Idempotency-Key', 'expiring-key-0001').send({ amount: '1.00' });
   await send();
   await pool.query("UPDATE idempotency_keys SET created_at = NOW() - INTERVAL '25 hours'");
@@ -142,7 +142,7 @@ test('expired keys can be reused', async () => {
 test('replays count as hits without doubling the top-up volume', async () => {
   const { register: metrics } = require('../../src/observability/metrics');
   metrics.resetMetrics();
-  const user = await register();
+  const user = await registerVerified();
   const pay = () => api('post', `/api/v1/wallets/${user.wallet.id}/top-up`)
     .set(user.auth).set('Idempotency-Key', 'metrics-test').send({ amount: '2.50' });
   expect((await pay()).status).toBe(201);
@@ -151,4 +151,21 @@ test('replays count as hits without doubling the top-up volume', async () => {
   expect(text).toContain('paynext_money_volume_total{route="/api/v1/wallets/:id/top-up",currency="USD"} 2.5');
   expect(text).toContain('paynext_idempotency_lookups_total{result="hit"} 1');
   expect(text).toContain('paynext_idempotency_lookups_total{result="miss"} 1');
+});
+
+test('a dropped transaction connection rolls back and the pool recovers', async () => {
+  const { withTransaction, debit } = require('../../src/services/moneyService');
+  const user = await register();
+  await topUp(user, '7.50');
+
+  await expect(withTransaction(async (client) => {
+    await debit(client, user.wallet.id, '1.00');
+    const pending = client.query('SELECT pg_sleep(1)');
+    client.connection.stream.destroy();
+    await pending;
+  })).rejects.toThrow(/connection terminated/i);
+
+  expect(await balance(user)).toBe('7.50');
+  await topUp(user, '1.00');
+  expect(await balance(user)).toBe('8.50');
 });

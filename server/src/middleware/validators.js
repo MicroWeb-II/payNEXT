@@ -36,7 +36,7 @@ function isValidAmount(value) {
 
 const maxAmountLabel = () => (config.money.maxAmountCents / 100n).toLocaleString('en-US');
 
-const uuidParam = (name = 'id') => param(name).trim().isUUID().withMessage(`${name} must be a valid UUID`);
+const uuidParam = (name = 'id') => param(name).trim().toLowerCase().isUUID().withMessage(`${name} must be a valid UUID`);
 
 const uuidBody = (name, { optional = false } = {}) => {
   const chain = body(name);

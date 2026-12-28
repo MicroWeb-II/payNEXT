@@ -34,14 +34,15 @@ async function findAllWithBalances({ limit = 50, offset = 0 } = {}) {
   const r = await pool.query(
     `SELECT u.id, u.email, u.full_name, u.phone, u.role, u.status, u.is_verified, u.is_frozen,
             u.created_at, u.updated_at,
-            COALESCE(SUM(w.balance), 0)::numeric(15, 2) AS balance,
+            CASE WHEN COUNT(DISTINCT w.currency) <= 1
+                 THEN COALESCE(SUM(w.balance), 0)::numeric(15, 2) END AS balance,
             COALESCE(
               JSON_AGG(
                 JSON_BUILD_OBJECT(
                   'id', w.id,
                   'wallet_number', w.wallet_number,
                   'currency', w.currency,
-                  'balance', w.balance,
+                  'balance', w.balance::text,
                   'status', w.status,
                   'is_frozen', w.is_frozen
                 )

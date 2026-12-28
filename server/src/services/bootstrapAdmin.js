@@ -44,6 +44,7 @@ async function bootstrapAdmin(seed = config.adminSeed) {
   const existing = await userModel.findByEmail(email);
   if (existing) {
     // Never overwrite an existing admin's password on restart.
+    if (existing.role !== 'admin') throw new Error('ADMIN_EMAIL belongs to a non-admin account');
     return { created: false, user: existing };
   }
 
@@ -65,7 +66,7 @@ async function bootstrapAdmin(seed = config.adminSeed) {
   });
 
   if (!created) return { created: false, user: await userModel.findByEmail(email) };
-  logger.info({ email: created.email, role: created.role }, 'Default admin account bootstrapped from environment');
+  logger.info({ role: created.role }, 'Default admin account bootstrapped from environment');
   return { created: true, user: created };
 }
 

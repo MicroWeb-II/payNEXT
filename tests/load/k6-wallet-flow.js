@@ -1,98 +1,77 @@
 import http from 'k6/http';
 import { check, fail, sleep } from 'k6';
-import { Counter } from 'k6/metrics';
 
-// Safety guard: refuse to run against anything except an explicitly confirmed staging URL.
-if (__ENV.K6_CONFIRM_STAGING !== 'YES') {
-  throw new Error('Set K6_CONFIRM_STAGING=YES and point K6_BASE_URL at staging only.');
+const baseUrl = (__ENV.K6_BASE_URL || '').replace(/\/$/, '');
+const origin = /^https:\/\/([a-z0-9.-]+)(?::\d+)?$/i.exec(baseUrl);
+const staging = origin && origin[1].toLowerCase().split('.').some((label) =>
+  label === 'staging' || label.startsWith('staging-') || label.endsWith('-staging'));
+if (__ENV.K6_CONFIRM_STAGING !== 'YES' || !staging) {
+  throw new Error('Confirm an HTTPS staging origin with K6_BASE_URL and K6_CONFIRM_STAGING=YES.');
 }
 
-const BASE_URL = (__ENV.K6_BASE_URL || '').replace(/\/$/, '');
-if (!BASE_URL) {
-  throw new Error('K6_BASE_URL is required (e.g. https://staging.example.com).');
-}
-
-const TEST_EMAIL = __ENV.K6_TEST_EMAIL || '';
-const TEST_PASSWORD = __ENV.K6_TEST_PASSWORD || '';
-const RECIPIENT_WALLET = __ENV.K6_RECIPIENT_WALLET || '';
-
-if (!TEST_EMAIL || !TEST_PASSWORD) {
-  throw new Error('K6_TEST_EMAIL and K6_TEST_PASSWORD are required so authenticated steps execute.');
-}
-
-export const authenticatedStepsCompleted = new Counter('paynext_auth_steps_completed');
+const recipient = __ENV.K6_RECIPIENT_WALLET;
+const peak = Number(__ENV.PAYNEXT_LOAD_VUS || 100);
+if (!Number.isInteger(peak) || peak < 1) throw new Error('PAYNEXT_LOAD_VUS must be a positive integer.');
 
 export const options = {
   stages: [
-    { duration: '30s', target: Number(__ENV.K6_VUS || 20) },
-    { duration: '2m', target: Number(__ENV.K6_VUS || 100) },
+    { duration: '30s', target: Math.min(20, peak) },
+    { duration: '2m', target: peak },
     { duration: '30s', target: 0 },
   ],
   thresholds: {
-    http_req_failed: ['rate<0.005'], // < 0.5% error rate
-    paynext_auth_steps_completed: ['count>0'],
     checks: ['rate==1'],
+    http_req_failed: ['rate<0.005'],
+    'http_reqs{endpoint:transfer}': ['count>0'],
     'http_req_duration{endpoint:read}': ['p(95)<300'],
     'http_req_duration{endpoint:transfer}': ['p(95)<500'],
     'http_req_duration{endpoint:auth}': ['p(95)<500'],
   },
 };
 
-export default function () {
-  // 1. Readiness probe
-  const health = http.get(`${BASE_URL}/api/v1/health`, { tags: { endpoint: 'read' } });
-  check(health, { 'health 200': (r) => r.status === 200 });
+function expectStatus(response, status, name) {
+  if (!check(response, { [name]: (r) => r.status === status })) {
+    fail(name + ' failed with HTTP ' + response.status);
+  }
+}
 
-  // 2. Auth login — API returns { success, message, data: { token, user, ... } }
-  const login = http.post(
-    `${BASE_URL}/api/v1/auth/login`,
-    JSON.stringify({ email: TEST_EMAIL, password: TEST_PASSWORD }),
-    { headers: { 'Content-Type': 'application/json' }, tags: { endpoint: 'auth' } },
-  );
-  const loginOk = check(login, { 'login 200': (r) => r.status === 200 });
+// This scheduled smoke run uses one funded synthetic account. The separate
+// acceptance test uses 100 distinct wallets and a dedicated replay account.
+export function setup() {
+  const email = __ENV.K6_TEST_EMAIL;
+  const password = __ENV.K6_TEST_PASSWORD;
+  if (!email || !password || !recipient) {
+    throw new Error('Set K6_TEST_EMAIL, K6_TEST_PASSWORD and K6_RECIPIENT_WALLET.');
+  }
+  const login = http.post(baseUrl + '/api/v1/auth/login', JSON.stringify({ email, password }), {
+    headers: { 'Content-Type': 'application/json' },
+    tags: { endpoint: 'auth' },
+    redirects: 0,
+  });
+  expectStatus(login, 200, 'login');
   const token = login.json('data.token');
-  check(login, { 'login returns data.token': () => Boolean(token) });
-  if (!loginOk || !token) {
-    fail('Login failed or data.token missing from response; refusing to skip authenticated steps.');
-  }
+  if (!token) fail('Login did not return data.token.');
+  return { token, runId: Date.now() };
+}
 
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-  };
-
-  // 3. List wallets and select walletId for history & transfer
-  const wallets = http.get(`${BASE_URL}/api/v1/wallets`, { headers, tags: { endpoint: 'read' } });
-  const walletsOk = check(wallets, { 'wallets 200': (r) => r.status === 200 });
+export default function ({ token, runId }) {
+  const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+  const read = { headers, tags: { endpoint: 'read' }, redirects: 0 };
+  const wallets = http.get(baseUrl + '/api/v1/wallets', read);
+  expectStatus(wallets, 200, 'wallets');
   const fromWalletId = wallets.json('data.0.id');
-  check(wallets, { 'wallet id present': () => Boolean(fromWalletId) });
-  if (!walletsOk || !fromWalletId) {
-    fail('Unable to obtain walletId from GET /api/v1/wallets.');
-  }
+  if (!fromWalletId) fail('The test account has no wallet.');
 
-  // 4. Transaction history requires walletId or walletNumber
-  const history = http.get(
-    `${BASE_URL}/api/v1/history?walletId=${encodeURIComponent(fromWalletId)}&limit=10`,
-    { headers, tags: { endpoint: 'read' } },
-  );
-  check(history, { 'history 200': (r) => r.status === 200 });
+  const history = http.get(baseUrl + '/api/v1/history?limit=10&walletId=' + encodeURIComponent(fromWalletId), read);
+  expectStatus(history, 200, 'history');
 
-  // 5. Idempotent transfer (API returns HTTP 201 on creation, or 429 when rate-limited)
-  if (RECIPIENT_WALLET) {
-    const key = `k6-${__VU}-${__ITER}-${Date.now()}`;
-    const transfer = http.post(
-      `${BASE_URL}/api/v1/transfers`,
-      JSON.stringify({
-        fromWalletId,
-        toWalletNumber: RECIPIENT_WALLET,
-        amount: '0.01',
-        note: 'k6 load',
-      }),
-      { headers: { ...headers, 'Idempotency-Key': key }, tags: { endpoint: 'transfer' } },
-    );
-    check(transfer, { 'transfer 201 or 429': (r) => r.status === 201 || r.status === 429 });
-  }
-
-  authenticatedStepsCompleted.add(1);
+  const transfer = http.post(baseUrl + '/api/v1/transfers',
+    JSON.stringify({ fromWalletId, toWalletNumber: recipient, amount: '0.01', note: 'k6 load' }),
+    {
+      headers: { ...headers, 'Idempotency-Key': 'k6-' + runId + '-' + __VU + '-' + __ITER },
+      tags: { endpoint: 'transfer' },
+      redirects: 0,
+    });
+  expectStatus(transfer, 201, 'transfer');
   sleep(1);
 }

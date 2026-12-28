@@ -42,6 +42,7 @@ const config = {
   nodeEnv,
   isProduction,
   isTest,
+  payerEmailKey: process.env.PAYER_EMAIL_KEY,
   port: int('PORT', 3000),
   logLevel: process.env.LOG_LEVEL || (isTest ? 'silent' : 'info'),
   tracesEndpoint: process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
@@ -106,8 +107,7 @@ const config = {
   },
 
   docs: {
-    // Explicit opt-in only (enabled in staging via ENABLE_API_DOCS=true).
-    enabled: bool('ENABLE_API_DOCS', false),
+    enabled: process.env.DEPLOY_ENV === 'staging' && bool('ENABLE_API_DOCS', false),
   },
 
   adminSeed: {

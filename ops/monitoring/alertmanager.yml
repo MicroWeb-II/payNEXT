@@ -1,4 +1,4 @@
-# Alertmanager routing configuration (placeholder secrets injected at runtime).
+# Alertmanager routing configuration (credentials mounted as Compose secrets).
 global:
   resolve_timeout: 5m
 
@@ -10,7 +10,7 @@ route:
   repeat_interval: 2h
   routes:
     - matchers:
-        - alertname=~"ReadinessFailed|LedgerDiscrepancy|ReconciliationMismatches"
+        - alertname=~"ReadinessFailed|LedgerDiscrepancy|ReconciliationMismatches|ReconciliationOverdue"
       receiver: pagerduty-oncall
 
 receivers:

@@ -11,7 +11,7 @@ export interface AuthUser {
   status: string;
   is_verified?: boolean;
   is_frozen?: boolean;
-  balance?: string;
+  balance?: string | null;
   wallets?: Pick<Wallet, 'id' | 'wallet_number' | 'currency' | 'balance' | 'status'>[];
   created_at?: string;
 }
@@ -107,10 +107,13 @@ export class ApiClientError extends Error {
 const API_BASE = '/api/v1';
 
 let accessToken: string | null = null;
-let refreshPromise: Promise<string | null> | null = null;
+type Session = { user: AuthUser; token: string };
+let refreshPromise: Promise<ApiEnvelope<Session>> | null = null;
+const pendingPayments = new Map<string, string>();
 let onUnauthorized: (() => void) | null = null;
 
 export function setAccessToken(token: string | null) {
+  if (!token) pendingPayments.clear();
   accessToken = token;
 }
 
@@ -139,31 +142,11 @@ async function parseJsonSafe<T>(res: Response): Promise<ApiEnvelope<T> | null> {
   }
 }
 
-async function refreshAccessToken(): Promise<string | null> {
-  if (refreshPromise) return refreshPromise;
-  refreshPromise = (async () => {
-    try {
-      const res = await fetch(`${API_BASE}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-      if (!res.ok) {
-        accessToken = null;
-        return null;
-      }
-      const body = await parseJsonSafe<{ user: AuthUser; token: string }>(res);
-      if (!body?.data?.token) {
-        accessToken = null;
-        return null;
-      }
-      accessToken = body.data.token;
-      return accessToken;
-    } catch {
-      return null;
-    } finally {
-      refreshPromise = null;
-    }
-  })();
+function refreshSession() {
+  if (!refreshPromise) {
+    refreshPromise = request<Session>('/auth/refresh', { method: 'POST', auth: false })
+      .finally(() => { refreshPromise = null; });
+  }
   return refreshPromise;
 }
 
@@ -193,33 +176,46 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<ApiE
   if (auth && accessToken) {
     headers.Authorization = `Bearer ${accessToken}`;
   }
-  if (idempotent) {
-    headers['Idempotency-Key'] = idempotencyKey || createIdempotencyKey();
+  // Keep the key through uncertain outcomes so a retry cannot double-post a payment.
+  const serialized = body === undefined ? undefined : JSON.stringify(body);
+  const operation = idempotent ? JSON.stringify([method, path, serialized]) : null;
+  if (operation) {
+    const key = idempotencyKey || pendingPayments.get(operation) || createIdempotencyKey();
+    pendingPayments.set(operation, key);
+    headers['Idempotency-Key'] = key;
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers,
     credentials: 'include',
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: serialized,
   });
 
   if (res.status === 401 && auth && retryOn401) {
-    const newToken = await refreshAccessToken();
-    if (newToken) {
-      return request<T>(path, { ...opts, retryOn401: false });
+    const session = await refreshSession().catch(() => null);
+    if (session?.data?.token) {
+      setAccessToken(session.data.token);
+      return request<T>(path, { ...opts, idempotencyKey: headers['Idempotency-Key'], retryOn401: false });
     }
     onUnauthorized?.();
   }
 
   const payload = await parseJsonSafe<T>(res);
+  const definitive = res.ok
+    ? payload?.success === true
+    : res.status < 500 && !res.headers.has('Retry-After') && res.status !== 408 && res.status !== 401;
+  if (operation && definitive && pendingPayments.get(operation) === headers['Idempotency-Key']) {
+    pendingPayments.delete(operation);
+  }
   if (!res.ok) {
     const detailMsg = payload?.details?.[0]?.message;
     const message = detailMsg || payload?.error || `Request failed with status ${res.status}`;
     throw new ApiClientError(message, res.status, payload?.details, payload?.requestId);
   }
 
-  return payload as ApiEnvelope<T>;
+  if (!payload?.success) throw new ApiClientError('Invalid API response', res.status);
+  return payload;
 }
 
 export const api = {
@@ -238,13 +234,7 @@ export const api = {
         auth: false,
       });
     },
-    refresh() {
-      return request<{ user: AuthUser; token: string }>('/auth/refresh', {
-        method: 'POST',
-        auth: false,
-        retryOn401: false,
-      });
-    },
+    refresh: refreshSession,
     logout() {
       return request<null>('/auth/logout', {
         method: 'POST',

@@ -32,6 +32,11 @@ groups:
         expr: paynext_reconciliation_mismatches > 0
         annotations:
           summary: Reconciliation detected ledger, balance, orphan, or duplicate idempotency mismatches
+      - alert: ReconciliationOverdue
+        expr: time() - paynext_reconciliation_last_success_timestamp_seconds > 3900
+        for: 5m
+        annotations:
+          summary: No clean reconciliation in the last 70 minutes
       - alert: ReadinessFailed
         expr: probe_success{job="readiness"} == 0 or up{job="readiness"} == 0
         annotations:

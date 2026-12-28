@@ -1,14 +1,14 @@
 # Deploy to staging
 
-Staging runs the same Docker Compose stack as production (Caddy, nginx web,
+Staging runs a single-slot Docker Compose stack (Caddy, nginx web,
 Node API, PostgreSQL 16, backup sidecar) on its own host, with its own
 database and its own secrets. Nothing is shared with production.
 
 ## How a release reaches staging
 
-1. A change lands on `devs`, is merged into `release`, and then into `main`.
+1. A change lands on `devs`, is cherry-picked into `release`, tested and merged into `main`.
 2. On `main`, the **payNEXT CI/CD** workflow runs: config validation, Jest with
-   coverage gate, Playwright e2e, `npm audit --omit=dev`, image builds, and a
+   coverage gate, Playwright e2e, `npm audit`, image builds, and a
    Trivy scan that fails on fixable HIGH/CRITICAL findings.
 3. Images are pushed to GHCR tagged with the full Git SHA
    (`ghcr.io/<owner>/paynext-api:<sha>`, `ghcr.io/<owner>/paynext-web:<sha>`).
@@ -18,10 +18,8 @@ database and its own secrets. Nothing is shared with production.
    and rolls back automatically if they fail.
 5. The **ZAP baseline** workflow then scans staging and fails on High alerts.
 
-Production is never deployed automatically. After staging succeeds on `main`,
-the `Promote to production (requires approval)` job pauses at the `production`
-GitHub Environment protection gate until a required reviewer approves it. You
-can also promote a specific SHA manually via **Actions → Deploy → Run workflow**
+Production promotion is manual. Complete the [launch checks](../launch-readiness.md)
+before requesting approval via **Actions → Deploy → Run workflow**
 (`environment: production`, `action: deploy`, `image_tag: <sha>`).
 
 ## One-time setup
@@ -70,13 +68,15 @@ required reviewers). Add these **environment secrets** to `staging`:
 | `DB_PASSWORD` | `openssl rand -base64 32` |
 | `DB_NAME` | e.g. `paynext_staging` |
 | `JWT_SECRET` | `openssl rand -base64 48` (at least 32 bytes; never reuse production's) |
+| `PAYER_EMAIL_KEY` | Generate once with `openssl rand -hex 32`. Protect it separately from the database and retain it for restores. |
 
 Optional: `WWW_DOMAIN`, `ALLOWED_ORIGINS`, `METRICS_TOKEN`, `DB_HOST` and
 `DB_SSL` (only for a managed database instead of the bundled container).
 Optional repository variable: `DEPLOY_PATH` (defaults to `/opt/paynext`).
 
-If any required secret is missing, the Deploy job is skipped with a warning
-instead of failing, so CI stays green until staging exists.
+Missing required settings fail the deploy. For an existing database read the
+[migration precautions](rollback.md) before merging. Configure the additional
+[scheduled smoke test secrets](load-testing.md) for the nightly run.
 
 ### 5. Container registry access
 
@@ -109,11 +109,6 @@ ops/deploy/deploy.sh status
 `deploy.sh` pulls the SHA-tagged images, starts the stack, waits for the
 API health check on the new image, and rolls back to the previous release if
 it does not become healthy. Release history lives in `.release/`.
-
-The staging deploy workflow sets `ENABLE_API_DOCS=true` so the rendered OpenAPI
-3.0.3 docs are served at `https://<staging-domain>/api/v1/docs` (alongside
-`/api/v1/openapi.yaml` and `/api/v1/openapi.json`). Production explicitly sets
-`ENABLE_API_DOCS=false` and returns `404`.
 
 ## Checks after a deploy
 

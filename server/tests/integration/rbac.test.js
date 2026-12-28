@@ -208,3 +208,30 @@ test('bootstrapAdmin fails fast when env vars are missing and seeds idempotently
   expect(second.created).toBe(false);
   expect(second.user.id).toBe(first.user.id);
 });
+
+test('account freeze preserves individual wallet holds and separate currency balances', async () => {
+  const admin = await registerAdmin();
+  const user = await register();
+  const second = await api('post', '/api/v1/wallets').set(user.auth).send({ currency: 'BDT' });
+  expect(second.status).toBe(201);
+  const hold = (id, action) => api('post', `/api/v1/admin/wallets/${id}/${action}`)
+    .set(admin.auth).send({ reason: 'Separate wallet hold' });
+  const account = (action) => api('post', `/api/v1/admin/users/${user.user.id}/${action}`).set(admin.auth);
+  expect((await hold(user.wallet.id, 'freeze')).status).toBe(200);
+  expect((await account('freeze')).status).toBe(200);
+  expect((await hold(second.body.data.id, 'unfreeze')).status).toBe(409);
+  expect((await account('unfreeze')).status).toBe(200);
+  const result = await api('get', '/api/v1/admin/users').set(admin.auth);
+  const owner = result.body.data.find((row) => row.id === user.user.id);
+  expect(owner.balance).toBeNull();
+  expect(owner.wallets).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: user.wallet.id, status: 'frozen' }),
+    expect.objectContaining({ id: second.body.data.id, status: 'active' }),
+  ]));
+});
+
+test('bootstrap never promotes an existing ordinary user', async () => {
+  const { user } = await register();
+  await expect(bootstrapAdmin({ name: 'Local Admin', email: user.email, password: require('crypto').randomUUID() + 'a1' }))
+    .rejects.toThrow('non-admin');
+});

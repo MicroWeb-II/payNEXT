@@ -344,7 +344,11 @@ export function AdminPage() {
                             </Pill>
                           </td>
                           <td className="py-space-3 pr-space-4 font-medium tabular-nums text-ink">
-                            {u.balance ?? '0.00'}
+                            {u.wallets?.length
+                              ? u.wallets.map((wallet) => (
+                                  <div key={wallet.id}>{wallet.currency} {wallet.balance}</div>
+                                ))
+                              : u.balance ?? '0.00'}
                           </td>
                           <td className="py-space-3 pr-space-4">
                             <Pill

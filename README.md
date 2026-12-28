@@ -34,7 +34,7 @@ The application runs as a Docker-based multi-container system.
 
 ## 🛠️ Tech Stack
 
-- **Frontend**: HTML, CSS, JavaScript served by Nginx
+- **Frontend**: React and TypeScript built with Vite in web/ and served by Nginx
 - **Backend**: Node.js 24, Express 4, MVC with a service layer
 - **Database**: PostgreSQL 16 with versioned `node-pg-migrate` migrations
 - **Reverse proxy**: Caddy 2 with automatic HTTPS (Let's Encrypt)
@@ -66,19 +66,26 @@ Browser ──HTTPS──► Caddy ──┬── /api/* ──► api (Node/Ex
 
 ```bash
 cp .env.example .env            # DOMAIN=localhost, IMAGE_TAG=local
-# set DB_PASSWORD and JWT_SECRET (openssl rand -base64 48) in .env
+# set DB_PASSWORD and JWT_SECRET separately (openssl rand -hex 48) in .env
+# generate PAYER_EMAIL_KEY once with openssl rand -hex 32 and keep it with this database
 docker compose up -d --build
 ```
 
-Open <https://localhost> (Caddy uses its internal CA for `localhost`, so accept the certificate warning).
+Open <https://localhost> and accept the local Caddy certificate warning. Keep the browser origin in ALLOWED_ORIGINS in sync with the address you use.
 
-A default `admin` account is bootstrapped idempotently at API startup from `ADMIN_NAME` and `ADMIN_PASSWORD` (optional `ADMIN_EMAIL`, defaults to `admin@paynext.local`). If either variable is missing, the API fails fast on startup. **Change the default admin password immediately after first login.** To promote another registered user to admin:
+New users need admin verification before adding money. To create an initial administrator, set ADMIN_NAME, ADMIN_EMAIL and a unique ADMIN_PASSWORD in your local .env before startup. Leave all three blank to skip bootstrap. Existing accounts are never promoted by bootstrap. To promote an existing registered user instead:
 
 ```bash
 docker compose exec api node scripts/promote-admin.js you@example.com
 ```
 
 Stop with `docker compose down`. Add `-v` only if you want to delete the local database.
+
+The React app uses /login, /signup, /dashboard and /admin. The separate client/ app is retained for compatibility tests. Migration 012 adds verification and freeze flags. Back up the database before upgrading and keep the existing payer email key. Accounts from earlier versions start unverified.
+
+The versioned API is documented in `docs/openapi.yaml`. Compatibility routes include `/api/me`, `/api/wallet/add-money`, `/api/wallet/transfer`, `/api/wallet/transactions` and `/api/admin/*`.
+
+To include the React browser test locally, build `web/` with `npm ci` and `npm run build`, then set `PW_TEST_WEB=1` when running `npm run test:e2e` in `server/` against a disposable test database. CI runs both clients.
 
 ### Tests
 
@@ -88,6 +95,7 @@ From `server/`:
 npm ci
 npm run test:db:up                       # disposable PostgreSQL on port 55432
 export DB_HOST=localhost DB_PORT=55432 DB_USER=paynext_test DB_PASSWORD=paynext_test DB_NAME=paynext_test
+export PAYER_EMAIL_KEY="$(openssl rand -hex 32)"  # reuse until the disposable DB is removed
 npm run test:ci                          # Jest, serial, with the coverage gate
 npx playwright install chromium
 npm run test:e2e                         # browser smoke test of the main money flow
@@ -102,13 +110,13 @@ All endpoints are under `/api/v1`. Responses are `{ "success": true, "data": ...
 
 | Area | Endpoints |
 | --- | --- |
-| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me` |
+| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, admin-only `GET /auth/users` |
 | Wallets | `GET/POST /wallets`, `GET /wallets/:id`, `GET /wallets/:id/balance`, `GET /wallets/:id/transactions`, `POST /wallets/:id/top-up`, `POST /wallets/:id/withdraw` |
 | Transfers | `POST /transfers` |
 | History | `GET /history?walletId=&type=&limit=&offset=` |
 | Payment requests | `GET/POST /payment-requests`, `GET/PUT/DELETE /payment-requests/:id`, `POST /payment-requests/:id/approve`, `POST /payment-requests/:id/decline` |
 | Merchants | `GET /merchants`, `GET /merchants/:id`, `POST /merchants/pay`; admin: `POST /merchants`, `PUT/DELETE /merchants/:id` |
-| Admin | `GET /admin/users`, `PATCH /admin/users/:id/role`, `POST /admin/wallets/:id/freeze`, `POST /admin/wallets/:id/unfreeze`, `POST /admin/wallets/:id/adjustments`, `GET /admin/audit-log` |
+| Admin | `GET /admin/users`, `PATCH /admin/users/:id/role`, `POST /admin/wallets/:id/freeze`, `POST /admin/wallets/:id/unfreeze`, `POST /admin/wallets/:id/adjustments`, `GET /admin/audit-log`, `POST /admin/users/:id/suspend`, `PUT /admin/merchants/:id/account`, `POST /admin/merchants/:id/settlements` |
 
 Login and register return `{ user, token, tokenType, expiresIn }` and set the refresh cookie. Send the token as `Authorization: Bearer <token>`. Amounts are decimal strings with at most two decimals, for example `"25.50"`.
 
@@ -118,15 +126,15 @@ The `ledger_entries` table is append-only. Migration 009 seeds every pre-existin
 
 The database uniquely scopes idempotency keys to a user and endpoint, validates the stored SHA-256 payload hash, and prevents changing that hash after a key is claimed. Expired keys are reclaimed by deleting the expired claim and inserting a new one.
 
-Run `cd server && npm run reconcile:ledger` on a schedule (for example, hourly via cron) using the API's database environment. It checks each wallet balance against that wallet's net ledger flow, logs an ERROR and exits non-zero on any difference (including orphaned wallet ledger accounts); route those error logs or failed job runs to the operations alert channel.
+The Compose API runs reconciliation on startup and every hour. For a manual check, run `cd server && npm run reconcile:ledger` using the API database environment. It checks each wallet balance against that wallet's net ledger flow, logs an ERROR and exits non-zero on any difference (including orphaned wallet ledger accounts); route those error logs or failed job runs to the operations alert channel.
 
 Future payment integrations implement `topUp({ amount, currency, idempotencyKey, metadata })` and `withdraw(...)`, returning a normalized `{ providerTransactionId }` result. Wrap the adapter with `protectPaymentProvider` from `server/src/services/paymentProviders/protectedPaymentProvider.js`; the shared `CircuitBreaker` opens after consecutive classified provider failures, admits one half-open probe after its reset timeout, and rethrows original provider errors. Supply `shouldTrip(error)` to avoid counting business declines as provider outages. No Stripe/PayPal adapter is enabled; breaker state is process-local, so each API replica has its own breaker.
 
 ## 🔄 Branches and delivery
 
-Work happens on `devs`, is merged into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>` (recording image digests), deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production **never** runs automatically on push to `main`: promote a staging-verified SHA manually via **Actions → Deploy → Run workflow** (`environment: production`), which passes the `pre-deploy-gate` (CI tests, security scans, GitHub Deployments API staging check), waits for required-reviewer approval on the `production` environment, pulls secrets in memory via `ops/secrets/fetch-secrets.sh`, and executes a zero-downtime blue-green deployment (`docker-compose.blue-green.yml`) with atomic Caddy upstream switching (`/etc/caddy/upstreams/{api,web}.caddy`) and automatic rollback.
+Work happens on `devs`, is cherry-picked into `release` for testing, and reaches `main` only after the test suite passes. On every push and pull request, GitHub Actions validates the configuration and runs Jest, Playwright and `npm audit`, then builds both images and scans them with Trivy. On `main`, it pushes `ghcr.io/<owner>/paynext-{api,web}:<git-sha>` (recording image digests), deploys that SHA to **staging** with smoke tests and automatic rollback, and runs an OWASP ZAP baseline scan. Production **never** runs automatically on push to `main`: promote a staging-verified SHA manually via **Actions → Deploy → Run workflow** (`environment: production`), which passes the `pre-deploy-gate` (CI tests, security scans, GitHub Deployments API staging check), waits for required-reviewer approval on the `production` environment, pulls secrets in memory via `ops/secrets/fetch-secrets.sh`, and executes a blue-green deployment (read the [migration 011 precautions](docs/runbooks/rollback.md) before upgrading) (`docker-compose.blue-green.yml`) with atomic Caddy upstream switching (`/etc/caddy/upstreams/{api,web}.caddy`) and automatic rollback.
 
-- **API spec**: [`docs/openapi.yaml`](docs/openapi.yaml) (served at `/api/v1/docs` only when `ENABLE_API_DOCS=true`; `404` in production)
+- **API spec**: [`docs/openapi.yaml`](docs/openapi.yaml) (Swagger UI at `/api/v1/docs` requires `DEPLOY_ENV=staging` and `ENABLE_API_DOCS=true`)
 - **User docs**: [`docs/user/`](docs/user/README.md) (FAQ, support contact, wallet recovery)
 - **Launch readiness**: [`docs/launch-readiness.md`](docs/launch-readiness.md) and `.github/ISSUE_TEMPLATE/go-no-go-review.md`
 - **Operational runbooks**: [`docs/runbooks/`](docs/runbooks/README.md) (staging/production deploy, secrets management, rollback, database restore, monitoring, load & chaos testing, incident response, on-call escalation)

@@ -315,6 +315,7 @@ async function setWalletStatus({ walletId, status, reason, auditContext }) {
     const wallet = await lockWallet(client, walletId);
     if (!wallet) throw new ApiError('Wallet not found', 404);
     if (wallet.status === 'closed') throw new ApiError('Wallet is closed', 409);
+    if (wallet.frozen_by_user) throw new ApiError('Unfreeze the account first', 409);
     if (wallet.status === status) throw new ApiError(`Wallet is already ${status}`, 409);
 
     const updated = await walletModel.setStatus(client, wallet.id, status);

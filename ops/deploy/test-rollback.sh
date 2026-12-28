@@ -79,3 +79,10 @@ assert state["current_tag"] == sys.argv[2], f"expected current_tag={sys.argv[2]}
 assert state["active_slot"] == "blue", f"expected active_slot=blue, got {state}"
 print("OK: blue-green deploy + automatic rollback verified via state.json and Caddy upstream snippets")
 PY
+
+# Rolling deploys render the staging host from the file written by Actions.
+printf '%s\n' 'DOMAIN=staging.example.com' 'WWW_DOMAIN=www.staging.example.com' > "$TMP_DIR/.env"
+DEPLOY_STRATEGY=rolling MOCK_TAG="$TAG_A" "$TMP_DIR/ops/deploy/deploy.sh" deploy "$TAG_A" >/dev/null
+grep -q '^staging.example.com www.staging.example.com {' "$TMP_DIR/Caddyfile"
+grep -q 'reverse_proxy api:3000' "$TMP_DIR/ops/caddy/upstreams/api.caddy"
+echo "OK: staging hostname and upstream verified"
