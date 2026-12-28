@@ -79,3 +79,13 @@ test('the audit log is append-only at the database level', async () => {
   await expect(pool.query('DELETE FROM audit_log')).rejects.toThrow(/append-only/);
   await expect(pool.query('TRUNCATE audit_log')).rejects.toThrow(/append-only/);
 });
+
+test('suspension takes effect immediately and is recorded in the audit log', async () => {
+  const admin = await registerAdmin();
+  const user = await register();
+  const url = `/api/v1/admin/users/${user.user.id}/suspend`;
+  await api('post', url).set(admin.auth).send({ reason: 'Account review' }).expect(200);
+  await api('get', '/api/v1/auth/me').set(user.auth).expect(403);
+  const result = await api('get', '/api/v1/admin/audit-log?action=user_suspend').set(admin.auth).expect(200);
+  expect(result.body.data).toEqual(expect.arrayContaining([expect.objectContaining({ entity_id: user.user.id })]));
+});

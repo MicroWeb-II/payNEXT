@@ -21,6 +21,9 @@ const TABLES = [
  * superuser test role; never do this outside tests).
  */
 async function resetDatabase() {
+  if (!/(?:^|_)test$/.test(pool.options.database || '')) {
+    throw new Error('Refusing to clear a database without a test or _test name.');
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

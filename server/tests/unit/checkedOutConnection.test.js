@@ -34,3 +34,12 @@ test('handles a checked-out connection loss and recovers on a fresh client', asy
   expect(healthy.query.mock.calls.map(([sql]) => sql)).toEqual(['BEGIN', 'COMMIT']);
   expect(healthy.listenerCount('error')).toBe(0);
 });
+
+test('a settlement connection failure reaches the API error handler', async () => {
+  const { settleMerchant } = require('../../src/controllers/adminController');
+  const unavailable = new Error('database unavailable');
+  jest.spyOn(pool, 'connect').mockRejectedValueOnce(unavailable);
+  const next = jest.fn();
+  await settleMerchant({}, {}, next);
+  expect(next).toHaveBeenCalledWith(unavailable);
+});
