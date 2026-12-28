@@ -761,6 +761,15 @@ footer {
     flex-direction: column;
     gap: 16px;
   }
+  header nav {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px 10px;
+  }
+  header nav a {
+    white-space: nowrap;
+  }
   .hero h1 {
     font-size: 38px;
   }
