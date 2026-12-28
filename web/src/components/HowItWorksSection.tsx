@@ -104,7 +104,7 @@ export function HowItWorksSection() {
           </p>
         </div>
 
-        <div className="mt-space-10 grid gap-space-8 lg:grid-cols-12 lg:items-center">
+        <div className="mt-space-10 grid grid-cols-1 gap-space-8 lg:grid-cols-12 lg:items-center">
           <div
             role="tablist"
             aria-label="How payNEXT works steps"
@@ -157,10 +157,10 @@ export function HowItWorksSection() {
               role="tabpanel"
               id={`panel-${active.id}`}
               aria-labelledby={`tab-${active.id}`}
-              className="rounded-card border border-brand-border bg-brand-tint p-space-6 sm:p-space-10"
+              className="rounded-card border border-brand-border bg-brand-tint p-space-3 sm:p-space-10"
             >
-              <Card className="mx-auto max-w-md p-space-6">
-                <div className="flex items-center justify-between gap-space-4">
+              <Card className="mx-auto max-w-md p-space-4 sm:p-space-6">
+                <div className="flex flex-wrap items-center justify-between gap-space-4">
                   <div className="flex items-center gap-space-3">
                     <span className="flex h-10 w-10 items-center justify-center rounded-pill bg-brand-tint text-brand-primary">
                       <Icon name={active.icon} size={20} />
@@ -184,7 +184,7 @@ export function HowItWorksSection() {
                   {active.previewRows.map((row) => (
                     <div
                       key={row.label}
-                      className="flex items-center justify-between py-space-3 text-body-sm"
+                      className="flex flex-wrap items-center justify-between gap-x-space-2 py-space-3 text-body-sm"
                     >
                       <dt className="text-ink-secondary">{row.label}</dt>
                       <dd
